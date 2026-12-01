@@ -22,3 +22,7 @@ class QueryState(TypedDict, total=False):
     final_status: str
     evaluation: dict
     last_compilable_query: str
+    seed_alignment: dict
+    seed_lock: dict
+    variant_generation: dict
+    four_dim_evaluation: dict

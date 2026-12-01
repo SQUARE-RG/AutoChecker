@@ -14,7 +14,7 @@ from autoql.timing import timed, timing_span
 
 
 @timed('query', 'stage')
-def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=None):
+def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=None, variant_gate=None):
     output = Path(task.output_dir)
     ast_context = EvidenceAstContext(task, spec, limits)
     tools = retrieval.tools() + ast_context.tools()
@@ -186,6 +186,55 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
         result['runs'] = {'buggy': old_run, 'fixed': new_run}
         write_json(output / 'attempts' / str(candidate) / 'evaluation.json', result)
         if result['verified']:
+            if variant_gate is not None:
+                with timing_span('query.seed_align', attempt=candidate):
+                    gate_outcome = variant_gate.evaluate_candidate(
+                        candidate=candidate,
+                        query_path=state['query_path'],
+                        query_code=state['query_code'],
+                        original_evaluation=result,
+                        current_lock=state.get('seed_lock'),
+                    )
+                result['seed_alignment'] = gate_outcome['seed_alignment']
+                result['variant_generation'] = gate_outcome['variant_generation']
+                result['four_dim_evaluation'] = gate_outcome['four_dim_evaluation']
+                write_json(output / 'attempts' / str(candidate) / 'evaluation.json', result)
+                updates = {
+                    'evaluation': result,
+                    'seed_alignment': gate_outcome['seed_alignment'],
+                    'variant_generation': gate_outcome['variant_generation'],
+                    'four_dim_evaluation': gate_outcome['four_dim_evaluation'],
+                }
+                if gate_outcome.get('seed_lock') is not None:
+                    updates['seed_lock'] = gate_outcome['seed_lock']
+                if (
+                    gate_outcome.get('anchor_aligned')
+                    and gate_outcome.get('request_semantic_repair')
+                    and state['semantic_repairs'] < limits.max_semantic_repairs
+                ):
+                    feedback = (
+                        gate_outcome.get('repair_feedback')
+                        or 'Variant generalization check failed.'
+                    )
+                    write_text(
+                        output / 'attempts' / str(candidate) / 'variant_feedback.txt',
+                        feedback,
+                    )
+                    return {
+                        **updates,
+                        'generation_phase': 'semantic_repair',
+                        'feedback': feedback,
+                        'history': state['history'] + [
+                            f'Candidate {candidate}: variant generalization repair requested'
+                        ],
+                        'route': 'prep',
+                    }
+                return {
+                    **updates,
+                    'final_status': 'query_verified',
+                    'feedback': '',
+                    'route': 'finish',
+                }
             return {'evaluation': result, 'final_status': 'query_verified',
                     'feedback': '', 'route': 'finish'}
         if result['fixed_target_status'] == 'unresolved':

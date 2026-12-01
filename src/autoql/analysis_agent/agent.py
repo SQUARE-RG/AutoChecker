@@ -24,6 +24,60 @@ from .vulnerability_metadata import prompt_section
 
 
 class ReadOnlySourceBackend(FilesystemBackend):
+    _READ_ONLY_PREFIXES = ('/buggy', '/fixed', '/input')
+
+    def __init__(self, root_dir, virtual_mode=True, source_root_dir=None, **kwargs):
+        super().__init__(root_dir=root_dir, virtual_mode=virtual_mode, **kwargs)
+        self._source_backend = (
+            FilesystemBackend(root_dir=str(source_root_dir), virtual_mode=virtual_mode)
+            if source_root_dir and str(Path(source_root_dir).resolve()) != str(Path(root_dir).resolve())
+            else None
+        )
+
+    @classmethod
+    def _is_ro_source_path(cls, path):
+        if not isinstance(path, str) or not path:
+            return False
+        norm = path if path.startswith('/') else '/' + path
+        return any(norm == p or norm.startswith(p + '/') for p in cls._READ_ONLY_PREFIXES)
+
+    def read(self, file_path, offset=0, limit=2000):
+        if self._source_backend is not None and self._is_ro_source_path(file_path):
+            return self._source_backend.read(file_path, offset=offset, limit=limit)
+        return super().read(file_path, offset=offset, limit=limit)
+
+    def ls(self, path):
+        if self._source_backend is not None:
+            if self._is_ro_source_path(path):
+                return self._source_backend.ls(path)
+            if path in ('', '/'):
+                work_res = super().ls(path)
+                src_res = self._source_backend.ls(path)
+                entries = list(getattr(work_res, 'entries', None) or [])
+                def _entry_path(item):
+                    return item['path'] if isinstance(item, dict) else getattr(item, 'path', str(item))
+                seen = {_entry_path(e) for e in entries}
+                for e in getattr(src_res, 'entries', None) or []:
+                    ep = _entry_path(e)
+                    if ep not in seen and self._is_ro_source_path(ep):
+                        entries.append(e)
+                        seen.add(ep)
+                if hasattr(work_res, 'entries'):
+                    return type(work_res)(entries=entries)
+                return work_res
+        return super().ls(path)
+
+    def grep(self, pattern, path=None, glob=None, *, max_count=None, context_lines=0):
+        if self._source_backend is not None and self._is_ro_source_path(path):
+            return self._source_backend.grep(
+                pattern, path=path, glob=glob, max_count=max_count, context_lines=context_lines)
+        return super().grep(pattern, path=path, glob=glob, max_count=max_count, context_lines=context_lines)
+
+    def glob(self, pattern, path=None):
+        if self._source_backend is not None and self._is_ro_source_path(path):
+            return self._source_backend.glob(pattern, path=path)
+        return super().glob(pattern, path=path)
+
     def write(self, file_path, content):
         if not file_path.startswith('/work/'):
             return WriteResult(error='Read-only input/source snapshot')
@@ -81,7 +135,7 @@ class AnalysisPolicy(AgentMiddleware):
 
 
 class AnalysisAgent:
-    def __init__(self, task, registry, llm, limits, vulnerability_metadata=None):
+    def __init__(self, task, registry, llm, limits, vulnerability_metadata=None, source_workspace_dir=None):
         self.task, self.registry, self.llm, self.limits = task, registry, llm, limits
         self.vulnerability_metadata = vulnerability_metadata
         self.messages = []
@@ -93,7 +147,11 @@ class AnalysisAgent:
         self.agent = create_deep_agent(
             model=TrackedChatModel(gateway=llm), tools=[],
             system_prompt=explorer_system_prompt(),
-            backend=ReadOnlySourceBackend(root_dir=task.workspace, virtual_mode=True),
+            backend=ReadOnlySourceBackend(
+                root_dir=task.workspace,
+                virtual_mode=True,
+                source_root_dir=source_workspace_dir,
+            ),
             middleware=[self.policy],
             response_format=ToolStrategy(AnalysisBrief, handle_errors=True))
 

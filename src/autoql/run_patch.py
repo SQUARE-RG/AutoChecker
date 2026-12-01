@@ -81,6 +81,14 @@ def main():
     parser.add_argument('--preflight-only', action='store_true',
                         help='full mode only: validate databases, CodeQL and ground truth without LLM calls')
     parser.add_argument('--resume', action='store_true', help='Resume --output without resetting budgets/deadline')
+    parser.add_argument('--seed-buggy-db', type=Path, help='Existing seed_buggy_db directory for anchor alignment gate')
+    parser.add_argument('--seed-fixed-db', type=Path, help='Existing seed_fixed_db directory for anchor alignment gate')
+    parser.add_argument('--seed-buggy-src', type=Path, help='Optional companion seed_buggy_src directory')
+    parser.add_argument('--seed-fixed-src', type=Path, help='Optional companion seed_fixed_src directory')
+    parser.add_argument('--seed-verification', type=Path, help='Optional companion seed_verification.json path')
+    parser.add_argument('--seed-target-mapping', type=Path, help='Optional explicit seed_target_mapping.json path')
+    parser.add_argument('--enable-seed-gate', action='store_true',
+                        help='Enable existing-seed dual-DB alignment gate even if seed paths are absent (records missing items)')
     args = parser.parse_args()
     if args.preflight_only and args.run_mode != 'full':
         parser.error('--preflight-only belongs to full mode and is unavailable in analysis mode')
@@ -256,10 +264,52 @@ def main():
                     initial.setdefault(
                         'evidence_request_count', refresh_count)
 
+                variants_dir = output / 'variants'
+                has_existing_seed_artifacts = any(
+                    (variants_dir / name).exists()
+                    for name in (
+                        'seed_buggy_db',
+                        'seed_fixed_db',
+                        'seed_verification.json',
+                        'seed_lock.json',
+                    )
+                )
+                seed_gate_requested = bool(
+                    args.enable_seed_gate
+                    or args.seed_buggy_db
+                    or args.seed_fixed_db
+                    or args.seed_buggy_src
+                    or args.seed_fixed_src
+                    or args.seed_verification
+                    or args.seed_target_mapping
+                    or has_existing_seed_artifacts
+                )
+                variant_gate = None
+                if seed_gate_requested:
+                    from autoql.variant_gen.variant_gate import VariantGenerationGate
+                    variant_gate = VariantGenerationGate(
+                        output_dir=output,
+                        codeql=codeql,
+                        evaluator=evaluator,
+                        limits=limits,
+                        task=task,
+                        seed_buggy_db=args.seed_buggy_db,
+                        seed_fixed_db=args.seed_fixed_db,
+                        seed_buggy_src=args.seed_buggy_src,
+                        seed_fixed_src=args.seed_fixed_src,
+                        seed_verification_path=args.seed_verification,
+                        seed_target_mapping_path=args.seed_target_mapping,
+                    )
+
                 while True:
-                    state = run_query(
-                        task, spec, llm, retrieval, codeql, evaluator, limits,
-                        initial)
+                    if variant_gate is not None:
+                        state = run_query(
+                            task, spec, llm, retrieval, codeql, evaluator, limits,
+                            initial, variant_gate=variant_gate)
+                    else:
+                        state = run_query(
+                            task, spec, llm, retrieval, codeql, evaluator, limits,
+                            initial)
                     final.update({
                         key: value for key, value in state.items()
                         if key not in ('messages', 'query_code')

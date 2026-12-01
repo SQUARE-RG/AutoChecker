@@ -79,11 +79,13 @@ class StreamingLLM:
                 pool=limits.llm_pool_timeout_seconds),
             streaming=True, stream_usage=True)
         self.output, self.limits, self.deadline = output, limits, deadline
-        self.counts = {'analysis': 0, 'query': 0}
+        self.counts = {'analysis': 0, 'query': 0, 'seed': 0, 'variant': 0}
         self.records = []
         if (output / 'budget.json').exists():
             saved = json.loads((output / 'budget.json').read_text())
             self.counts = saved['logical_calls']
+            self.counts.setdefault('seed', 0)
+            self.counts.setdefault('variant', 0)
             self.deadline = saved['deadline']
         if (output / 'usage.jsonl').exists():
             self.records = [json.loads(line) for line in (output / 'usage.jsonl').read_text().splitlines() if line]
@@ -123,7 +125,12 @@ class StreamingLLM:
             handle.flush()
             os.fsync(handle.fileno())
         groups = {}
-        for phase in ('analysis', 'query', 'total'):
+        extra_phases = tuple(
+            p for p in ('seed', 'variant')
+            if any(r.get('phase') == p for r in self.records)
+        )
+        phases = ('analysis', 'query') + extra_phases + ('total',)
+        for phase in phases:
             rows = [r for r in self.records if phase == 'total' or r['phase'] == phase]
             groups[phase] = {'physical_requests': len(rows),
                 'known_total_tokens': sum((r.get('usage') or {}).get('total_tokens', 0) for r in rows),
@@ -138,7 +145,15 @@ class StreamingLLM:
 
     @timed('llm.logical_call', 'llm')
     def call(self, messages, tools, phase):
-        maximum = self.limits.analysis_max_model_calls if phase == 'analysis' else self.limits.max_query_model_calls
+        if phase == 'analysis':
+            maximum = self.limits.analysis_max_model_calls
+        elif phase == 'seed':
+            maximum = self.limits.seed_max_model_calls
+        elif phase == 'variant':
+            maximum = self.limits.variant_max_model_calls
+        else:
+            maximum = self.limits.max_query_model_calls
+        self.counts.setdefault(phase, 0)
         remaining(self.deadline, 1)
         if self.counts[phase] >= maximum:
             raise BudgetExceeded(phase + ' model-call limit')

@@ -29,6 +29,11 @@ class Limits:
     max_semantic_repairs: int = 3
     max_query_attempts: int = 7
     max_query_model_calls: int = 40
+    seed_max_model_calls: int = 25
+    seed_max_tool_calls: int = 60
+    seed_semantic_max_regens: int = 2
+    variant_max_model_calls: int = 20
+    variant_max_tool_calls: int = 40
     llm_transport_retries: int = 2
     llm_request_timeout_seconds: int = 600
     llm_connect_timeout_seconds: int = 30

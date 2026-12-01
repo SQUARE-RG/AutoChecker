@@ -54,30 +54,40 @@ class CodeQL:
         return self.run(['codeql', 'query', 'compile', '--check-only', '--threads=2', '--ram=4096', str(query)],
             f'compile-{attempt}', self.limits.compile_timeout_seconds)
 
-    def analyze(self, db, query, side, attempt):
-        sarif = self.output / 'attempts' / str(attempt) / f'{side}.sarif'
+    def analyze_to(self, db, query, sarif_path, label, strict=True):
+        sarif = Path(sarif_path)
+        sarif.parent.mkdir(parents=True, exist_ok=True)
         result = self.run(['codeql', 'database', 'analyze', str(db), str(query),
             '--format=sarifv2.1.0', '--output=' + str(sarif), '--rerun', '--threads=2', '--ram=4096'],
-            f'analyze-{attempt}-{side}', self.limits.database_run_timeout_seconds, strict=True)
-        data = json.loads(sarif.read_text())
+            label, self.limits.database_run_timeout_seconds, strict=strict)
+        data = json.loads(sarif.read_text(encoding='utf-8'))
         if 'runs' not in data:
             raise ValueError('Invalid SARIF')
         return data, {'sarif': str(sarif), 'returncode': result['returncode']}
 
-    def structure(self, db, side):
+    def analyze(self, db, query, side, attempt):
+        sarif = self.output / 'attempts' / str(attempt) / f'{side}.sarif'
+        return self.analyze_to(db, query, sarif, f'analyze-{attempt}-{side}', strict=True)
+
+    def structure_to(self, db, side, bqrs_path=None, csv_path=None):
         query = self.pack / 'structure.ql'
         write_text(query, STRUCTURE_QUERY)
-        bqrs = self.output / f'{side}-structure.bqrs'
-        target = self.output / f'{side}-structure.csv'
+        bqrs = Path(bqrs_path) if bqrs_path else self.output / f'{side}-structure.bqrs'
+        target = Path(csv_path) if csv_path else self.output / f'{side}-structure.csv'
+        bqrs.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         self.run(['codeql', 'query', 'run', str(query), '--database=' + str(db),
             '--output=' + str(bqrs), '--threads=2', '--ram=4096'],
             'structure-' + side, self.limits.database_run_timeout_seconds, strict=True)
         self.run(['codeql', 'bqrs', 'decode', str(bqrs), '--format=csv', '--output=' + str(target)],
             'structure-decode-' + side, 30, strict=True)
-        with target.open() as handle:
+        with target.open(encoding='utf-8') as handle:
             rows = list(csv.DictReader(handle))
         if not rows:
             raise ValueError('Database contains no extracted callable bodies')
         for row in rows:
             row['start_line'], row['end_line'] = int(row['start_line']), int(row['end_line'])
         return rows
+
+    def structure(self, db, side):
+        return self.structure_to(db, side)
