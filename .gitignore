@@ -130,3 +130,5 @@ reference/
 src/codeql_collect_uniform/chroma_db
 temp/
 codeql-standard-libraries/
+doc/reports/
+.cache/
