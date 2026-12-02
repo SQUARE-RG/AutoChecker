@@ -1,16 +1,65 @@
-"""Explicit generate/retrieve/compile/verify/repair graph, independent of codeql_agent."""
+"""Explicit generate/retrieve/compile/verify/repair graph with best_query tracking and 3 stop points."""
+from __future__ import annotations
+
+import json
 from pathlib import Path
+from typing import Any
 
 from langchain_core.messages import HumanMessage, ToolMessage, messages_to_dict
 from langgraph.graph import StateGraph, START, END
 
 from autoql.runtime import BudgetExceeded, remaining, write_json, write_text
-from .state import QueryState
-from .prompt_renderer import render
-from .nodes import extract_needs_evidence, extract_query
-from .tools import EvidenceAstContext
-from .semantic_report import build_semantic_report
 from autoql.timing import timed, timing_span
+from .nodes import extract_needs_evidence, extract_query
+from .prompt_renderer import render
+from .semantic_report import build_semantic_report
+from .state import QueryState
+from .tools import EvidenceAstContext
+
+
+def _query_rank(entry: dict[str, Any] | None) -> tuple[int, int]:
+    """Monotonic ranking key: (anchor_aligned, passed_applicable_variants)."""
+    if not entry:
+        return (-1, -1)
+    return (
+        1 if entry.get('anchor_aligned') else 0,
+        int(entry.get('passed_variants', 0)),
+    )
+
+
+def _make_best_snapshot(
+    *,
+    candidate: int,
+    query_code: str,
+    query_path: str,
+    evaluation: dict[str, Any],
+    anchor_aligned: bool,
+    passed_variants: int,
+    total_applicable_variants: int,
+    dimension_verdicts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        'candidate': candidate,
+        'query_code': query_code,
+        'query_path': query_path,
+        'evaluation': evaluation,
+        'anchor_aligned': anchor_aligned,
+        'passed_variants': passed_variants,
+        'total_applicable_variants': total_applicable_variants,
+        'dimension_verdicts': dimension_verdicts or {},
+    }
+
+
+def _best_public_summary(best: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not best:
+        return None
+    return {
+        'candidate': best.get('candidate'),
+        'query_path': best.get('query_path'),
+        'anchor_aligned': best.get('anchor_aligned'),
+        'passed_variants': best.get('passed_variants'),
+        'total_applicable_variants': best.get('total_applicable_variants'),
+    }
 
 
 @timed('query', 'stage')
@@ -19,6 +68,9 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
     ast_context = EvidenceAstContext(task, spec, limits)
     tools = retrieval.tools() + ast_context.tools()
     by_name = {t.name: t for t in tools}
+
+    effective_max_semantic_repairs = limits.max_semantic_repairs
+    effective_max_query_attempts = limits.max_query_attempts
 
     def persist(state):
         serial = dict(state)
@@ -35,25 +87,72 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             return result
         return wrapped
 
+    def _finish_with_best_or_exhausted(
+        state: dict[str, Any],
+        *,
+        stop_reason_if_best: str,
+        extra_updates: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        updates = dict(extra_updates or {})
+        best = updates.get('best_query') if 'best_query' in updates else state.get('best_query')
+        if best is not None:
+            return {
+                **updates,
+                'best_query': best,
+                'query_code': best['query_code'],
+                'query_path': best['query_path'],
+                'evaluation': best['evaluation'],
+                'final_status': 'query_verified',
+                'stop_reason': stop_reason_if_best,
+                'feedback': '',
+                'route': 'finish',
+            }
+        return {
+            **updates,
+            'final_status': 'budget_exhausted',
+            'stop_reason': 'budget_exhausted',
+            'route': 'finish',
+        }
+
     def prep(state):
         candidate_count = state.get('candidate_count', state.get('attempt', 0))
         phase = state.get('generation_phase', 'initial')
-        if candidate_count >= limits.max_query_attempts:
-            return {'final_status': 'budget_exhausted', 'route': 'finish'}
+        if candidate_count >= effective_max_query_attempts:
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='max_attempts_reached_fallback')
         if (phase == 'compile_repair' and
                 state['compile_repairs'] >= limits.max_compile_repairs):
-            return {'final_status': 'budget_exhausted', 'route': 'finish'}
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='compile_budget_exhausted_fallback')
         if (phase == 'semantic_repair' and
-                state['semantic_repairs'] >= limits.max_semantic_repairs):
-            return {'final_status': 'budget_exhausted', 'route': 'finish'}
-        return {'messages': render(spec, state.get('query_code', ''), state.get('feedback', ''),
-                    retrieval.summaries(), phase), 'calls': 0, 'tool_calls': 0,
-                'parse_retries': 0, 'route': 'model'}
+                state['semantic_repairs'] >= effective_max_semantic_repairs):
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='max_semantic_repairs_reached')
+
+        base_code = state.get('query_code', '')
+        if (
+            phase == 'semantic_repair'
+            and state.get('use_best_as_repair_base')
+            and state.get('best_query') is not None
+        ):
+            base_code = state['best_query']['query_code']
+
+        return {
+            'messages': render(
+                spec, base_code, state.get('feedback', ''),
+                retrieval.summaries(), phase),
+            'calls': 0,
+            'tool_calls': 0,
+            'parse_retries': 0,
+            'use_best_as_repair_base': False,
+            'route': 'model',
+        }
 
     def model(state):
         remaining(llm.deadline, 1)
         if state['calls'] >= limits.query_model_calls_per_attempt:
-            return {'final_status': 'budget_exhausted', 'route': 'finish'}
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='model_calls_per_attempt_fallback')
         available = tools if state['calls'] < limits.query_model_calls_per_attempt - 1 and state['tool_calls'] < limits.query_tool_calls_per_attempt else []
         messages = state['messages']
         if not available:
@@ -74,8 +173,6 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 text = 'Tool unavailable or budget exhausted; submit the query.'
             else:
                 count += 1
-                # Reserve before execution so an interrupted tool batch cannot
-                # replenish retrieval allowances when this state is resumed.
                 persist({**state, 'tool_calls': count, 'route': 'tools'})
                 try:
                     text = by_name[call['name']].invoke(call['args'])
@@ -122,32 +219,29 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     'parse_retries': state['parse_retries'] + 1,
                     'route': 'model',
                 }
-            return {
-                'final_status': 'budget_exhausted',
-                'feedback': error,
-                'route': 'finish',
-            }
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='parse_budget_fallback',
+                extra_updates={'feedback': error})
         try:
             query = extract_query(text)
         except ValueError as exc:
             if state['parse_retries'] < limits.query_parse_retries and state['calls'] < limits.query_model_calls_per_attempt:
                 return {'messages': state['messages'] + [HumanMessage(content=str(exc))],
                         'parse_retries': state['parse_retries'] + 1, 'route': 'model'}
-            return {'final_status': 'budget_exhausted', 'feedback': str(exc), 'route': 'finish'}
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='parse_budget_fallback',
+                extra_updates={'feedback': str(exc)})
         phase = state.get('generation_phase', 'initial')
         candidate_count = state.get('candidate_count', state.get('attempt', 0)) + 1
         query_path = codeql.pack / f'candidate-{candidate_count}.ql'
         write_text(query_path, query)
         write_text(output / 'attempts' / str(candidate_count) / 'query.ql', query)
-        # A later evidence-refresh may replace vuln_spec.json; keep the precise
-        # model and source bundle that produced each historical candidate.
         write_json(output / 'attempts' / str(candidate_count) / 'vuln_spec.json', spec)
         write_json(output / 'attempts' / str(candidate_count) / 'messages.json', messages_to_dict(state['messages']))
         updates = {
             'query_code': query,
             'query_path': str(query_path),
             'candidate_count': candidate_count,
-            # Compatibility alias for existing artifacts and consumers.
             'attempt': candidate_count,
             'route': 'compile',
         }
@@ -163,7 +257,8 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
         if result['returncode'] == 0:
             return {'last_compilable_query': state['query_code'], 'route': 'verify'}
         if state['compile_repairs'] >= limits.max_compile_repairs:
-            return {'final_status': 'budget_exhausted', 'route': 'finish'}
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='compile_budget_exhausted_fallback')
         feedback = '\n\n'.join(
             text.strip()
             for text in (result.get('stderr', ''), result.get('stdout', ''))
@@ -185,72 +280,206 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             result = evaluator.evaluate(old, new)
         result['runs'] = {'buggy': old_run, 'fixed': new_run}
         write_json(output / 'attempts' / str(candidate) / 'evaluation.json', result)
+
+        # ---- Branch A: Passed original full-repo hard baseline ----
         if result['verified']:
-            if variant_gate is not None:
-                with timing_span('query.seed_align', attempt=candidate):
-                    gate_outcome = variant_gate.evaluate_candidate(
-                        candidate=candidate,
-                        query_path=state['query_path'],
-                        query_code=state['query_code'],
-                        original_evaluation=result,
-                        current_lock=state.get('seed_lock'),
-                    )
-                result['seed_alignment'] = gate_outcome['seed_alignment']
-                result['variant_generation'] = gate_outcome['variant_generation']
-                result['four_dim_evaluation'] = gate_outcome['four_dim_evaluation']
-                write_json(output / 'attempts' / str(candidate) / 'evaluation.json', result)
-                updates = {
-                    'evaluation': result,
-                    'seed_alignment': gate_outcome['seed_alignment'],
-                    'variant_generation': gate_outcome['variant_generation'],
-                    'four_dim_evaluation': gate_outcome['four_dim_evaluation'],
-                }
-                if gate_outcome.get('seed_lock') is not None:
-                    updates['seed_lock'] = gate_outcome['seed_lock']
-                if (
-                    gate_outcome.get('anchor_aligned')
-                    and gate_outcome.get('request_semantic_repair')
-                    and state['semantic_repairs'] < limits.max_semantic_repairs
-                ):
-                    feedback = (
-                        gate_outcome.get('repair_feedback')
-                        or 'Variant generalization check failed.'
-                    )
-                    write_text(
-                        output / 'attempts' / str(candidate) / 'variant_feedback.txt',
-                        feedback,
-                    )
-                    return {
-                        **updates,
-                        'generation_phase': 'semantic_repair',
-                        'feedback': feedback,
-                        'history': state['history'] + [
-                            f'Candidate {candidate}: variant generalization repair requested'
-                        ],
-                        'route': 'prep',
-                    }
+            if variant_gate is None:
                 return {
-                    **updates,
+                    'evaluation': result,
                     'final_status': 'query_verified',
+                    'stop_reason': 'original_repo_verified',
                     'feedback': '',
                     'route': 'finish',
                 }
-            return {'evaluation': result, 'final_status': 'query_verified',
-                    'feedback': '', 'route': 'finish'}
+
+            updates: dict[str, Any] = {'evaluation': result}
+
+            # Backup the very first query that passes the original repo (baseline ablation copy)
+            target_only_path = state.get('target_only_verified_path')
+            if not target_only_path:
+                t_path = output / 'target_only_verified.ql'
+                write_text(t_path, state['query_code'])
+                target_only_path = str(t_path)
+                updates['target_only_verified_path'] = target_only_path
+
+            prior_best = state.get('best_query')
+            best = prior_best
+            stagnant = int(state.get('stagnant_rounds', 0))
+
+            if best is None:
+                best = _make_best_snapshot(
+                    candidate=candidate,
+                    query_code=state['query_code'],
+                    query_path=state['query_path'],
+                    evaluation=result,
+                    anchor_aligned=False,
+                    passed_variants=0,
+                    total_applicable_variants=0,
+                )
+
+            with timing_span('query.seed_align', attempt=candidate):
+                gate_outcome = variant_gate.evaluate_candidate(
+                    candidate=candidate,
+                    query_path=state['query_path'],
+                    query_code=state['query_code'],
+                    original_evaluation=result,
+                    current_lock=state.get('seed_lock'),
+                    current_suite_lock=state.get('variant_suite_lock'),
+                )
+            result['seed_alignment'] = gate_outcome['seed_alignment']
+            result['variant_generation'] = gate_outcome['variant_generation']
+            result['four_dim_evaluation'] = gate_outcome['four_dim_evaluation']
+            write_json(output / 'attempts' / str(candidate) / 'evaluation.json', result)
+
+            updates.update({
+                'evaluation': result,
+                'seed_alignment': gate_outcome['seed_alignment'],
+                'variant_generation': gate_outcome['variant_generation'],
+                'four_dim_evaluation': gate_outcome['four_dim_evaluation'],
+            })
+            if gate_outcome.get('seed_lock') is not None:
+                updates['seed_lock'] = gate_outcome['seed_lock']
+            if gate_outcome.get('variant_suite_lock') is not None:
+                updates['variant_suite_lock'] = gate_outcome['variant_suite_lock']
+
+            # Sub-branch A1: Anchor-aligned (passed orig repo + seed pair)
+            if gate_outcome.get('anchor_aligned'):
+                passed_v = int(gate_outcome.get('passed_variants', 0))
+                total_v = int(gate_outcome.get('total_applicable_variants', 0))
+                all_passed = bool(gate_outcome.get('all_variants_passed', False))
+                aligned_entry = _make_best_snapshot(
+                    candidate=candidate,
+                    query_code=state['query_code'],
+                    query_path=state['query_path'],
+                    evaluation=result,
+                    anchor_aligned=True,
+                    passed_variants=passed_v,
+                    total_applicable_variants=total_v,
+                    dimension_verdicts=(gate_outcome.get('four_dim_evaluation') or {}).get('dimensions'),
+                )
+
+                if _query_rank(aligned_entry) > _query_rank(best):
+                    best = aligned_entry
+                    stagnant = 0
+                else:
+                    stagnant += 1
+
+                updates['best_query'] = best
+                updates['stagnant_rounds'] = stagnant
+
+                # Stop Point 1: All applicable variants passed (or gate does not request repair)
+                if all_passed or not gate_outcome.get('request_semantic_repair'):
+                    stop_label = 'all_variants_passed' if all_passed else 'anchor_aligned_done'
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best=stop_label, extra_updates=updates)
+
+                # Stop Point 2: Early stop after 2 consecutive non-improving rounds
+                if stagnant >= limits.early_stop_stagnant_rounds:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
+
+                # Stop Point 3: Max semantic repairs reached -> output best_query
+                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
+
+                feedback = (
+                    gate_outcome.get('repair_feedback')
+                    or 'Variant generalization check failed.'
+                )
+                write_text(
+                    output / 'attempts' / str(candidate) / 'variant_feedback.txt',
+                    feedback,
+                )
+                return {
+                    **updates,
+                    'generation_phase': 'semantic_repair',
+                    'use_best_as_repair_base': True,
+                    'feedback': feedback,
+                    'history': state['history'] + [
+                        f'Candidate {candidate}: variant score {passed_v}/{total_v} (best {best["passed_variants"]}/{best["total_applicable_variants"]}, stagnant={stagnant})'
+                    ],
+                    'route': 'prep',
+                }
+
+            # Sub-branch A2: Passed original repo, but did NOT align on Seed
+            updates['best_query'] = best
+            if gate_outcome.get('request_semantic_repair'):
+                if prior_best is not None:
+                    stagnant += 1
+                updates['stagnant_rounds'] = stagnant
+
+                if stagnant >= limits.early_stop_stagnant_rounds:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
+
+                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
+
+                feedback = (
+                    gate_outcome.get('repair_feedback')
+                    or 'Seed alignment check attributed mismatch to candidate query overfitting.'
+                )
+                write_text(
+                    output / 'attempts' / str(candidate) / 'variant_feedback.txt',
+                    feedback,
+                )
+                return {
+                    **updates,
+                    'generation_phase': 'semantic_repair',
+                    'use_best_as_repair_base': prior_best is not None,
+                    'feedback': feedback,
+                    'history': state['history'] + [
+                        f'Candidate {candidate}: alignment router requested query repair (stagnant={stagnant})'
+                    ],
+                    'route': 'prep',
+                }
+
+            # Fallback when unaligned and no further repair requested (e.g. UNDETERMINED or legacy gate)
+            updates['stagnant_rounds'] = stagnant
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='anchor_unaligned_fallback', extra_updates=updates)
+
+        # ---- Branch B: Failed original full-repo hard baseline ----
         if result['fixed_target_status'] == 'unresolved':
             return {'evaluation': result, 'final_status': 'needs_review', 'route': 'finish'}
-        if state['semantic_repairs'] >= limits.max_semantic_repairs:
-            return {'evaluation': result, 'final_status': 'budget_exhausted', 'route': 'finish'}
-        # Sample raw full-query results independently of evaluator hits. The
-        # report exposes only the target-hit booleans, never hidden target
-        # identities or coordinates.
+
+        prior_best = state.get('best_query')
+        stagnant = int(state.get('stagnant_rounds', 0))
+        if prior_best is not None:
+            stagnant += 1
+            if variant_gate is not None and stagnant >= limits.early_stop_stagnant_rounds:
+                return _finish_with_best_or_exhausted(
+                    state,
+                    stop_reason_if_best='early_stop_stagnation',
+                    extra_updates={'stagnant_rounds': stagnant, 'best_query': prior_best},
+                )
+
+        if state['semantic_repairs'] >= effective_max_semantic_repairs:
+            return _finish_with_best_or_exhausted(
+                state,
+                stop_reason_if_best='max_semantic_repairs_reached',
+                extra_updates={'evaluation': result, 'stagnant_rounds': stagnant},
+            )
+
         feedback = build_semantic_report(
             task, old, new, result, evaluator.granularity)
+        if prior_best is not None:
+            feedback = (
+                'NOTE: Your previous repair candidate regressed and FAILED the original repository hard baseline. '
+                'The CURRENT COMPLETE QUERY shown above has been restored to your highest-scoring verified query '
+                f'(candidate {prior_best["candidate"]}, variants {prior_best["passed_variants"]}/{prior_best["total_applicable_variants"]}). '
+                'Improve its generalization without breaking original repository detection.\n\n'
+                + feedback
+            )
         write_text(
             output / 'attempts' / str(candidate) / 'semantic_report.txt',
             feedback)
         return {
             'evaluation': result,
+            'stagnant_rounds': stagnant,
+            'use_best_as_repair_base': prior_best is not None,
             'generation_phase': 'semantic_repair',
             'feedback': feedback,
             'history': state['history'] + [
@@ -261,7 +490,23 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
     def finish(state):
         persist(state)
         if state.get('final_status') == 'query_verified':
-            write_text(output / 'final.ql', state['query_code'])
+            best = state.get('best_query')
+            final_code = (best['query_code'] if best else state['query_code'])
+            write_text(output / 'final.ql', final_code)
+            if variant_gate is not None:
+                write_json(output / 'generalization_summary.json', {
+                    'final_status': state.get('final_status'),
+                    'stop_reason': state.get('stop_reason'),
+                    'stagnant_rounds': state.get('stagnant_rounds', 0),
+                    'semantic_repairs': state.get('semantic_repairs', 0),
+                    'compile_repairs': state.get('compile_repairs', 0),
+                    'candidate_count': state.get('candidate_count', 0),
+                    'target_only_verified_path': state.get('target_only_verified_path'),
+                    'best_query': _best_public_summary(best),
+                    'seed_lock': state.get('seed_lock'),
+                    'variant_suite_lock': state.get('variant_suite_lock'),
+                    'four_dim_evaluation': state.get('four_dim_evaluation'),
+                })
             return {'final_query_path': str(output / 'final.ql')}
         return {}
 
@@ -278,9 +523,12 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
     start.setdefault('attempt', start['candidate_count'])
     start.setdefault('compile_repairs', 0)
     start.setdefault('semantic_repairs', 0)
+    start.setdefault('stagnant_rounds', 0)
     start.setdefault('evidence_request_count', 0)
     start.setdefault('history', [])
     start.setdefault('query_code', '')
+    start.setdefault('best_query', None)
+    start.setdefault('use_best_as_repair_base', False)
     if 'generation_phase' not in start:
         last_event = start['history'][-1] if start['history'] else ''
         if 'compilation failed' in last_event:
@@ -289,4 +537,43 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             start['generation_phase'] = 'semantic_repair'
         else:
             start['generation_phase'] = 'initial'
-    return graph.compile().invoke(start, {'recursion_limit': limits.query_graph_recursion_limit})
+    try:
+        return graph.compile().invoke(start, {'recursion_limit': limits.query_graph_recursion_limit})
+    except BudgetExceeded as exc:
+        state_file = output / 'query_state.json'
+        if state_file.is_file():
+            try:
+                saved = json.loads(state_file.read_text(encoding='utf-8'))
+            except (OSError, json.JSONDecodeError):
+                saved = None
+            best = saved.get('best_query') if isinstance(saved, dict) else None
+            if isinstance(best, dict) and best.get('query_code'):
+                recovered = dict(saved)
+                recovered.update(
+                    final_status='query_verified',
+                    stop_reason='wall_budget_exhausted_fallback',
+                    budget_interrupted_reason=str(exc),
+                    query_code=best['query_code'],
+                    query_path=best['query_path'],
+                    evaluation=best['evaluation'],
+                    route='finish',
+                )
+                write_text(output / 'final.ql', best['query_code'])
+                recovered['final_query_path'] = str(output / 'final.ql')
+                if variant_gate is not None:
+                    write_json(output / 'generalization_summary.json', {
+                        'final_status': recovered.get('final_status'),
+                        'stop_reason': recovered.get('stop_reason'),
+                        'budget_interrupted_reason': str(exc),
+                        'stagnant_rounds': recovered.get('stagnant_rounds', 0),
+                        'semantic_repairs': recovered.get('semantic_repairs', 0),
+                        'compile_repairs': recovered.get('compile_repairs', 0),
+                        'candidate_count': recovered.get('candidate_count', 0),
+                        'target_only_verified_path': recovered.get('target_only_verified_path'),
+                        'best_query': _best_public_summary(best),
+                        'seed_lock': recovered.get('seed_lock'),
+                        'variant_suite_lock': recovered.get('variant_suite_lock'),
+                        'four_dim_evaluation': recovered.get('four_dim_evaluation'),
+                    })
+                return recovered
+        raise

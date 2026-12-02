@@ -45,6 +45,7 @@ def render_seed_semantic_regen_prompt(
     fixed_target_hit: bool,
     buggy_total: int,
     fixed_total: int,
+    router_guidance: str = '',
 ) -> str:
     """Render the design-doc semantic-regeneration prompt without exposing query code."""
     observed = (
@@ -53,11 +54,16 @@ def render_seed_semantic_regen_prompt(
         f'seed_fixed_db target_hit={fixed_target_hit} '
         f'(total={fixed_total}, expected target_hit=False)'
     )
+    guidance_block = (
+        f'\n\n### Specific Missing/Distorted Repository Semantics to Restore\n{router_guidance.strip()}'
+        if (router_guidance or '').strip()
+        else ''
+    )
     return (
         f'## Semantic Alignment Regeneration Request (Attempt {regen_index})\n\n'
         'A static analysis query that correctly detects the vulnerability on `/buggy` '
         'and stays silent on `/fixed` did NOT match the expected behavior on your '
-        f'minimal databases: **{observed}**.\n\n'
+        f'minimal databases: **{observed}**.{guidance_block}\n\n'
         '### Task\n'
         '1. Re-inspect `/buggy` and `/fixed` around the evidenced code paths to check '
         'what semantic context was omitted or distorted during minimization — for example:\n'

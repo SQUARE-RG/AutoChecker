@@ -29,9 +29,15 @@ class Limits:
     max_semantic_repairs: int = 3
     max_query_attempts: int = 7
     max_query_model_calls: int = 40
+    generalization_max_semantic_repairs: int = 5
+    generalization_max_query_attempts: int = 9
+    generalization_max_query_model_calls: int = 56
+    early_stop_stagnant_rounds: int = 2
     seed_max_model_calls: int = 25
     seed_max_tool_calls: int = 60
     seed_semantic_max_regens: int = 2
+    router_max_rounds: int = 3
+    router_max_model_calls: int = 6
     variant_max_model_calls: int = 20
     variant_max_tool_calls: int = 40
     llm_transport_retries: int = 2
@@ -44,6 +50,7 @@ class Limits:
     compile_timeout_seconds: int = 180
     database_run_timeout_seconds: int = 300
     task_wall_timeout_seconds: int = 1800
+    generalization_task_wall_timeout_seconds: int = 2700
     query_graph_recursion_limit: int = 256
 
     def __post_init__(self):

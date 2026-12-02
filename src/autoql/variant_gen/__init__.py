@@ -1,10 +1,17 @@
 """Existing-seed dual-DB verification, seed version locking, and variant generation gate."""
+from .alignment_router import (
+    AlignmentRouteDecision,
+    AlignmentRouterAgent,
+    deterministic_query_overfit_check,
+    sanitize_route_decision,
+)
 from .historical_runner import (
     audit_historical_run,
     audit_historical_runs,
     discover_historical_run_dirs,
     render_historical_markdown_report,
 )
+from .orchestrator import DEFAULT_ACTIVE_DIMENSIONS, build_full_generalization_gate
 from .schemas import (
     FOUR_DIMENSIONS,
     NOT_EVALUATED,

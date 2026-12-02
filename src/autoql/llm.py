@@ -79,12 +79,13 @@ class StreamingLLM:
                 pool=limits.llm_pool_timeout_seconds),
             streaming=True, stream_usage=True)
         self.output, self.limits, self.deadline = output, limits, deadline
-        self.counts = {'analysis': 0, 'query': 0, 'seed': 0, 'variant': 0}
+        self.counts = {'analysis': 0, 'query': 0, 'seed': 0, 'router': 0, 'variant': 0}
         self.records = []
         if (output / 'budget.json').exists():
             saved = json.loads((output / 'budget.json').read_text())
             self.counts = saved['logical_calls']
             self.counts.setdefault('seed', 0)
+            self.counts.setdefault('router', 0)
             self.counts.setdefault('variant', 0)
             self.deadline = saved['deadline']
         if (output / 'usage.jsonl').exists():
@@ -126,7 +127,7 @@ class StreamingLLM:
             os.fsync(handle.fileno())
         groups = {}
         extra_phases = tuple(
-            p for p in ('seed', 'variant')
+            p for p in ('seed', 'router', 'variant')
             if any(r.get('phase') == p for r in self.records)
         )
         phases = ('analysis', 'query') + extra_phases + ('total',)
@@ -149,8 +150,10 @@ class StreamingLLM:
             maximum = self.limits.analysis_max_model_calls
         elif phase == 'seed':
             maximum = self.limits.seed_max_model_calls
+        elif phase == 'router':
+            maximum = self.limits.router_max_model_calls
         elif phase == 'variant':
-            maximum = self.limits.variant_max_model_calls
+            maximum = self.limits.variant_max_model_calls * 4
         else:
             maximum = self.limits.max_query_model_calls
         self.counts.setdefault(phase, 0)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 import time
 import traceback
@@ -89,12 +89,27 @@ def main():
     parser.add_argument('--seed-target-mapping', type=Path, help='Optional explicit seed_target_mapping.json path')
     parser.add_argument('--enable-seed-gate', action='store_true',
                         help='Enable existing-seed dual-DB alignment gate even if seed paths are absent (records missing items)')
+    parser.add_argument('--enable-generalization', action='store_true',
+                        help='Enable full closed-loop generalization verification (lazy SeedAgent + Router + frozen VariantAgent Dim1/Dim2 + 3 stop points)')
+    parser.add_argument('--variant-dimensions', nargs='+',
+                        default=['dim1_context_syntax', 'dim2_interproc_dependency'],
+                        help='Active variant dimensions when --enable-generalization is set')
     args = parser.parse_args()
     if args.preflight_only and args.run_mode != 'full':
         parser.error('--preflight-only belongs to full mode and is unavailable in analysis mode')
     input_label = args.commit[:12] if args.commit else args.cve.upper()
     output = args.output or args.root / 'autoql_runs' / (input_label + '-' + time.strftime('%Y%m%d-%H%M%S'))
     limits = Limits(**json.loads(args.limits.read_text())) if args.limits else Limits()
+    if args.enable_generalization:
+        limits = replace(
+            limits,
+            max_semantic_repairs=max(limits.max_semantic_repairs, limits.generalization_max_semantic_repairs),
+            max_query_attempts=max(limits.max_query_attempts, limits.generalization_max_query_attempts),
+            max_query_model_calls=max(limits.max_query_model_calls, limits.generalization_max_query_model_calls),
+            task_wall_timeout_seconds=max(
+                limits.task_wall_timeout_seconds, limits.generalization_task_wall_timeout_seconds
+            ),
+        )
     deadline = time.time() + limits.task_wall_timeout_seconds
     final = {'final_status': 'infrastructure_error', 'manual_review': 'pending'}
     owned_run = False
@@ -285,7 +300,26 @@ def main():
                     or has_existing_seed_artifacts
                 )
                 variant_gate = None
-                if seed_gate_requested:
+                if args.enable_generalization:
+                    from autoql.variant_gen.orchestrator import build_full_generalization_gate
+                    variant_gate = build_full_generalization_gate(
+                        task=task,
+                        spec=spec,
+                        output_dir=output,
+                        codeql=codeql,
+                        evaluator=evaluator,
+                        llm=llm,
+                        limits=limits,
+                        deadline=deadline,
+                        active_dimensions=tuple(args.variant_dimensions),
+                        seed_buggy_db=args.seed_buggy_db,
+                        seed_fixed_db=args.seed_fixed_db,
+                        seed_buggy_src=args.seed_buggy_src,
+                        seed_fixed_src=args.seed_fixed_src,
+                        seed_verification_path=args.seed_verification,
+                        seed_target_mapping_path=args.seed_target_mapping,
+                    )
+                elif seed_gate_requested:
                     from autoql.variant_gen.variant_gate import VariantGenerationGate
                     variant_gate = VariantGenerationGate(
                         output_dir=output,
@@ -312,8 +346,13 @@ def main():
                             initial)
                     final.update({
                         key: value for key, value in state.items()
-                        if key not in ('messages', 'query_code')
+                        if key not in ('messages', 'query_code', 'best_query')
                     })
+                    if isinstance(state.get('best_query'), dict):
+                        final['best_query'] = {
+                            k: v for k, v in state['best_query'].items()
+                            if k not in ('query_code', 'evaluation')
+                        }
                     if state['final_status'] != 'needs_evidence':
                         final.pop('evidence_request', None)
                         break
@@ -344,6 +383,25 @@ def main():
                     spec = complete_refresh(
                         spec, reason, refresh_count, request_dir)
                     initial = _fresh_initial_query_state(refresh_count)
+                    if args.enable_generalization:
+                        from autoql.variant_gen.orchestrator import build_full_generalization_gate
+                        variant_gate = build_full_generalization_gate(
+                            task=task,
+                            spec=spec,
+                            output_dir=output,
+                            codeql=codeql,
+                            evaluator=evaluator,
+                            llm=llm,
+                            limits=limits,
+                            deadline=deadline,
+                            active_dimensions=tuple(args.variant_dimensions),
+                            seed_buggy_db=args.seed_buggy_db,
+                            seed_fixed_db=args.seed_fixed_db,
+                            seed_buggy_src=args.seed_buggy_src,
+                            seed_fixed_src=args.seed_fixed_src,
+                            seed_verification_path=args.seed_verification,
+                            seed_target_mapping_path=args.seed_target_mapping,
+                        )
     except UnsupportedInput as exc:
         final.update(final_status='unsupported_input', reason=str(exc))
     except BudgetExceeded as exc:

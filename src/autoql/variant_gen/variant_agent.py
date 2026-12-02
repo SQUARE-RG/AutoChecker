@@ -86,15 +86,19 @@ class VariantPolicy(AgentMiddleware):
         self.variants_dir.mkdir(parents=True, exist_ok=True)
         self.verifier = verifier
         self.prefix = verifier.prefix
+        self.model_calls = 0
         self.tool_calls = 0
         self.lock = threading.RLock()
 
     def wrap_model_call(self, request, handler):
         write_json(self.variants_dir / f'{self.prefix}_agent_messages.json', messages_to_dict(request.messages))
         tools = [t for t in request.tools if getattr(t, 'name', None) in self.ALLOWED]
-        used_models = self.llm.counts.get('variant', 0)
+        used_models = self.model_calls
         left_models = self.limits.variant_max_model_calls - used_models
         left_tools = self.limits.variant_max_tool_calls - self.tool_calls
+        if left_models <= 0:
+            raise BudgetExceeded(f'variant ({self.prefix}) model-call limit')
+        self.model_calls += 1
         passed_now = self.verifier.is_current_passing()
         notice = (
             f'Runtime budget: {left_models} model calls, {left_tools} tool calls remain. '

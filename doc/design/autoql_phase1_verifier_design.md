@@ -1,201 +1,252 @@
-# 第一阶段落地方案：面向变体分析泛化标准的独立变体生成模块与三层验证器
+# AutoQL 整体架构与泛化验证闭环设计方案
 
-## 一、核心主线：从官方 CodeQL 泛化规范到定制化变体检验
+## 一、设计目标与核心主线
 
-现有从 CVE 合成查询的方法仅以“区分单个 `(buggy, fixed)` 提交对”作为终止条件，导致合成的查询虽然能通过原提交测试，却无法支撑真实的**漏洞变体分析**（遇到代码改名、跨函数封装、子类多态或旁路伪守卫即漏报，遇到同函数无关联调用或内联等价修复即误报）。
+仅以“在原仓库单个 `(buggy, fixed)` 提交对上复现补丁前报警、补丁后消警”作为终止条件，合成的 CodeQL 查询容易过拟合原项目命名、偶发提交噪音或单函数局部结构，缺乏跨代码写法的漏洞变体发现能力。
 
-通过对容器内官方 Java/C++ 安全规则库（共 389 个 `.ql` / `.qll` 文件）的系统归纳，我们将“具备变体分析能力的查询”形式化为 **4 个正交泛化维度**，并在独立模块 `src/autoql/variant_gen/` 中设计**一一对应的正反向原子变体生成策略**（采用**路线 A**：确定性静态提取特征与空壳桩 + 受控 LLM 生成原子变体函数 + `javac`/`gcc` 编译与 CodeQL 结构保真门禁硬校验），由验证器对候选查询执行确定性体检与反例精化：
+本方案将 AutoQL 的端到端流程重构为 **“原仓库硬底线 → Seed 锚点双向路由对齐 → 冻结标尺生成多维变体 → `best_query` 单调寻优与三点停止”** 的闭环体系：
 
-| 泛化维度（提炼自官方 CodeQL 规则）                                                                       | 现有单点合成查询的典型失效模式                                                                   | 定制化原子变体函数（同一 `VariantCases` 文件内）                                                                                                                                                                                                                          | 期望结果与唯一诊断结论                                                                                                                                                                                                              |
-| :------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **基准保真锚点**                                                                                   | —                                                                                               | • `seed_buggy`（最小原漏洞复现）• `seed_fixed`（最小原修复复现）                                                                                                                                                                                                      | • `seed_buggy` 须报警，`seed_fixed` 须静默（校验最小切片与原库行为一致）                                                                                                                                                       |
-| **维度 1：上下文与表层语法无关性**不依赖外层包/类/方法/变量名及紧邻语法嵌套                        | 硬编码文件名、包名、业务方法名，或写死僵化的局部 AST 父子层级                                    | • **`tp_1_context_refactor`**（中立包名/类名 + 全量标识符改名 + 局部表达式语法解耦，保持单函数）                                                                                                                                                                   | • 须报警；若 `seed_buggy` 过而 `tp_1` 挂 $\Rightarrow$ **上下文名称或局部语法过拟合**                                                                                                                                  |
-| **维度 2：依赖真实性与跨过程弹性**支持跨过程传递，同时严守源与汇存在真实数据/对象连接              | ① 仅限同函数匹配（漏跨过程变体）② 强拼伪流边或把常量当污点（乱报）                             | • **`tp_2_interproc_flow`**（源/状态与汇拆分为跨函数调用）• **`fp_1a_const_input`**（纯安全常量直接入汇）• **`fp_1b_disconnected_flow`**（源调用丢弃结果 + 无关联常量入汇）                                                                      | • `tp_2` 须报警；挂 $\Rightarrow$ **缺跨过程传播**• `fp_1a` 须静默；误报 $\Rightarrow$ **Source 过宽（误报常量）**• `fp_1b` 须静默；误报 $\Rightarrow$ **无真实连接的伪流边**                      |
-| **维度 3：类型层次与多态抽象性**锚定在基类/接口层次（`getASourceSupertype*()` / `overrides`）  | 仅精确匹配单一具体类名，漏掉子类或接口实现类实例                                                 | • **`tp_3_subtype_polymorphism`**（定义继承/实现核心非 `final` 基类或接口的子类触发相同路径）                                                                                                                                                                    | • 须报警；若 `tp_1` 过而 `tp_3` 挂 $\Rightarrow$ **绑死具体类型，漏建模父类/接口继承层次**                                                                                                                             |
-| **维度 4：安全消解机制行为完备性**安全操作须绑定受保护对象且在控制流上先于危险点；兼容等价修复写法 | ① 方法级粗粒度 `exists` 免检（被伪修复绕过）② 依赖补丁私有函数名或死绑单一 `if-throw` 极性 | • **`tp_4a_wrong_target_or_branch_guard`**（对无关对象或未支配旁路分支做校验）• **`tp_4b_post_sink_guard`**（对同一对象在危险操作**之后**做校验）• **`tn_1_equivalent_clean_fix`**（内联/改名补丁私有助手函数 + 翻转 `if` 守卫分支极性） | • `tp_4a` 须报警；挂 $\Rightarrow$ **守卫未绑定受检对象**• `tp_4b` 须报警；挂 $\Rightarrow$ **守卫缺控制流先后约束**• `tn_1` 须静默；误报 $\Rightarrow$ **依赖补丁私有名或单一 `if-throw` 语法** |
+1. **原仓库硬底线优先**：任何候选查询必须先通过完整原仓库 `(orig_buggy_db, orig_fixed_db)` 的目标差分验证，未通过则直接在原库反馈下继续迭代。
+2. **Seed 双库对齐 + 双向归因路由（`AlignmentRouterAgent`）**：通过原仓库硬底线的查询继续扫描最小复现库 `(seed_buggy_db, seed_fixed_db)`；若未对齐，不再盲目单向重做 Seed，而是由路由 Agent 诊断究竟是 **Seed 精简失真**（重生成 Seed）还是 **Query 过拟合原仓噪音**（重生成 Query），并执行严格单向脱敏反馈。
+3. **一次对齐、双重冻结（标尺不漂移）**：一旦候选查询同时通过原全库与 Seed 双库（四库对齐），立即**永久锁定当前 Seed**，并调用独立变体生成模块一次性构建变体套件（当前已落地维度 1 与维度 2，预留维度 3、4 插槽）后**永久锁定变体套件**——后续所有轮次中 Seed 与变体均只读复用，绝不再改动。
+4. **`best_query` 历史最优追踪与三大停止点**：全程维护通过硬底线的最高分查询 `best_query`，通过**满分即停**、**连续 2 轮不涨分提前停止**与**满 5 轮语义修复强制停止（有保底出保底、无保底判失败）**三条规则兼顾泛化上限与成本控制。
 
 ---
 
-## 二、系统目录结构与验证流水线
-
-```text
-/root/code_check/src/autoql/
-├── runtime.py                         # [修改] 新增验证器与 variant_gen 配置；max_semantic_repairs=5 (联动总上限 9/56)
-├── run_patch.py                       # [修改] Analysis 完成后调用 variant_gen 构建一次冻结 variant_db，传入 Query 阶段
-├── variant_gen/                       # [新增独立顶层模块] 面向 4 大泛化规范的变体合成、保真门禁与逐例 Oracle
-│   ├── __init__.py                    # 导出 VariantSuite, build_variant_suite, evaluate_query_on_variants
-│   ├── __main__.py                    # 独立 CLI (python -m autoql.variant_gen --run-dir ...)，支持脱离主流程单测
-│   ├── schemas.py                     # SeedSignature, ApplicableStrategies, FidelityVerdict, VariantOracleReport
-│   ├── seed_features.py               # 从原库 buggy_db/fixed_db 提取精确类型签名、非 final 可继承目标与修复机制分类
-│   ├── stub_builder.py                # 基于数据库类型元数据确定性生成原包名极简签名桩（0 业务逻辑污染）
-│   ├── prompts.py                     # 4 大泛化策略变体生成提示词、编译修复与保真度不匹配重生成提示词
-│   ├── fidelity.py                    # Seed <-> Variant 确定性 CodeQL 结构保真度门禁（0 LLM）
-│   ├── builder.py                     # 桩生成 -> 变体合成 -> javac/gcc 编译 -> 保真门禁(<=3轮) -> 冻结与建库
-│   ├── oracle.py                      # 基于函数/专属 helper 区间表的逐变体判定与真值表反例诊断生成
-│   └── ql/
-│       ├── java_seed_extract.ql       # 从原库 evidence 行区间提取调用签名、类型修饰符(isFinal/isInterface)与控制流
-│       ├── java_fidelity.ql           # 在 variant_db 上核验各变体函数的核心调用、修复调用、行序与局部流连通性
-│       └── java_spans.ql              # 提取 variant_db 中所有函数起止行号及 helper 调用归属
-├── query_agent/
-│   ├── state.py                       # [修改] 新增 first_target_verified_query 与 generalization_report
-│   ├── evaluator.py                   # [修改] 修复补丁改函数签名映射；拆分 fixed 生产代码非目标告警
-│   ├── generalization_verifier.py     # [新增] 串联 Layer 1 非语义静态门禁 + Layer 2 variant_gen Oracle + Layer 3 全库告警分级
-│   ├── graph.py                       # [修改] 在 compile 与 verify 节点接入三层验证器，保存配对对照查询
-│   └── prompt_renderer.py             # [修改] 渲染变体失败代码反例与非目标误报反例
-└── eval_generalization.py             # [新增] 离线跨项目 / 项目内迁移矩阵评测脚本
-```
+## 二、端到端总体验证与寻优流程
 
 ```mermaid
 flowchart TD
-    SPEC["AnalysisAgent 产出 vuln_spec.json"] --> VG["独立模块 autoql/variant_gen (每个 CVE 执行 1 次)"]
-    subgraph VG_PIPE["variant_gen 内部闭环 (路线 A：受控 LLM 生成 + 静态编译与保真门禁)"]
-        SF["1. seed_features: 从原库 buggy_db/fixed_db 提取精确 API、可继承类型与修复分类"] --> SB["2. stub_builder: 按原包名确定性生成极简空壳签名桩"]
-        SB --> LLM_GEN["3. LLM 按适用策略集生成 VariantCases.java (含锚点 + 4 组策略原子函数)"]
-        LLM_GEN --> JC["4. 容器内 JDK javac 编译检查"]
-        JC -- "编译报错" --> LLM_GEN
-        JC -- "编译通过" --> VDB["5. 构建轻量 variant_db (~4s) + fidelity.py 结构保真门禁"]
-        VDB -- "保真度 MISMATCH (<=3 次重生成)" --> LLM_GEN
-        VDB -- "保真通过" --> FRZ["6. chmod 444 冻结源码 + 提取 java_spans.ql 区间归属表"]
-    end
-    FRZ --> QA["QueryAgent 生成候选 query.ql (不可见变体源码，闭卷合成)"]
-    QA --> L1["Layer 1: 极简非语义静态门禁 (<10ms, 禁文件名/行号/CVE/count=1)"]
-    L1 -- "违例" --> SR["semantic_repair (共用 max_semantic_repairs=5)"]
-    L1 -- "通过" --> REPO["原库 buggy/fixed 目标差分评估 (首次通过备份 target_only_verified.ql)"]
-    REPO -- "目标未命中或未消除" --> SR
-    REPO -- "目标差分通过" --> L2["Layer 2: variant_gen.oracle 在 variant_db 上逐个原子变体核验"]
-    L2 -- "任一启用变体未达预期 (附具体失败函数源码 + 真值表病因)" --> SR
-    L2 -- "全部启用变体通过" --> L3["Layer 3: fixed 生产代码非目标告警分级 (<=10 放行, 11-50 抽检, >50 拦截)"]
-    L3 -- "告警爆炸 或 抽检半数以上确认为明显误报" --> SR
-    L3 -- "通过" --> DONE["输出 final.ql + potential_variants.json"]
+    IN["输入: CVE / 修复 Commit + 原代码仓库 (/buggy, /fixed)"] --> AA["Stage 1: AnalysisAgent 产出 vuln_spec.json<br>(buggy 完整根因链片段 + fix 改动修复片段)"]
+    AA --> QA["Stage 2: QueryAgent 生成/修复候选 query.ql"]
+    QA --> COMP{"CodeQL 编译通过?"}
+    COMP -- "否 (compile_repairs < 3)" --> QA
+    COMP -- "否 & 编译预算耗尽" --> FINISH_CHECK["终止结算: 若已有 best_query 则回退输出 best_query,<br>否则记为 budget_exhausted"]
+    COMP -- "是" --> ORIG["扫描原全库 (orig_buggy_db, orig_fixed_db)<br>检验硬底线: buggy 命中目标 & fixed 目标消警"]
+
+    ORIG -- "未通过" --> STAG_ORIG["若已有 best_query: stagnant_rounds += 1<br>检查停止点 2 / 停止点 3"]
+    STAG_ORIG -- "未触发停止" --> QA
+    STAG_ORIG -- "触发停止点 2 或 3" --> FINISH_CHECK
+
+    ORIG -- "通过原仓库硬底线<br>(首次通过时备份 target_only_verified.ql 并初始化 best_query)" --> SEED_ENSURE["Stage 3: 确保存在 Seed 双库<br>(首次按需调用 SeedAgent 生成; 已锁定则直接复用)"]
+    SEED_ENSURE --> SEED_SCAN["扫描 (seed_buggy_db, seed_fixed_db)"]
+
+    SEED_SCAN -- "未命中 & Seed 已锁定" --> SEED_REG["判定候选退化 (不改已锁定 Seed):<br>stagnant_rounds += 1, 检查停止点 2 / 3 后打回 QueryAgent"]
+    SEED_REG -- "未触发停止" --> QA
+    SEED_REG -- "触发停止点 2 或 3" --> FINISH_CHECK
+
+    SEED_SCAN -- "未命中 & Seed 未锁定" --> ROUTER{"AlignmentRouterAgent 归因路由<br>(Seed 问题 vs Query 问题)"}
+    ROUTER -- "REGEN_SEED (seed_regens < 2)<br>[仅发原仓语义缺失反馈, 不泄 QL]" --> SA_REGEN["SeedAgent 重新生成 seed_buggy / seed_fixed"]
+    SA_REGEN --> SEED_SCAN
+    ROUTER -- "REPAIR_QUERY<br>[仅发过拟合/逻辑诊断, 不泄 Seed 源码]" --> STAG_Q["stagnant_rounds += 1 (若已有 best_query)<br>检查停止点 2 / 3"]
+    STAG_Q -- "未触发停止" --> QA
+    STAG_Q -- "触发停止点 2 或 3" --> FINISH_CHECK
+    ROUTER -- "UNDETERMINED 或 路由/重生耗尽" --> FALLBACK_SEED["标记 anchor_unaligned_undetermined,<br>保留并输出已过原库的 best_query (变体记 not_evaluated)"]
+
+    SEED_SCAN -- "四库对齐通过 (anchor_aligned)" --> LOCK_GEN["Stage 4: 首次对齐时锁定 Seed (seed_lock.json)<br>并调用 VariantAgent 一次性生成并冻结变体套件;<br>后续轮次直接复用冻结的 Seed 与变体"]
+    LOCK_GEN --> VAR_SCAN["Stage 5: 并行扫描全部已启用变体库, 计算变体得分"]
+    VAR_SCAN --> UPDATE_BEST["更新 best_query 与 stagnant_rounds:<br>得分刷新最高分 -> 更新 best_query 且 stagnant_rounds = 0<br>未刷新最高分 -> stagnant_rounds += 1"]
+    UPDATE_BEST --> STOP1{"停止点 1: 所有启用变体全部通过?"}
+    STOP1 -- "是 (满分达标)" --> OUT_BEST["输出 best_query 为 final.ql (query_verified)"]
+    STOP1 -- "否" --> STOP2{"停止点 2: stagnant_rounds >= 2?<br>(连续 2 轮未刷新最高变体得分)"}
+    STOP2 -- "是 (触顶提前停止)" --> OUT_BEST
+    STOP2 -- "否" --> STOP3{"停止点 3: semantic_repairs >= 5?"}
+    STOP3 -- "是 (满 5 轮保底停止)" --> OUT_BEST
+    STOP3 -- "否 (组装未通过变体诊断反馈)" --> QA
 ```
 
 ---
 
-## 三、独立模块 `src/autoql/variant_gen/` 各策略具体实现方案
+## 三、分阶段核心机制设计
 
-### 3.1 前置基础：原库特征精确提取（`seed_features.py`）与确定性桩生成（`stub_builder.py`）
+### 3.1 Stage 1 & Stage 2：漏洞规约生成与原仓库硬底线验证
 
-借鉴 `QLM` 中“LLM 只写测试逻辑，程序保障编译与类型一致性”的思想，充分利用 `autoql` 已有的真实 `buggy_db` 与 `fixed_db`，从根源上消除第三方依赖缺失和桩类写错包名的问题：
-
-1. **运行 `ql/java_seed_extract.ql` 提取客观种子签名（`seed_signature.json`，0 LLM）**：
-   针对 `spec['evidence']` 中的 `buggy` 行区间和 `fix` 行区间，直接从原库 CodeQL 数据库提取：
-
-   * **调用签名集合** $C_{\text{buggy}}$ 与 $C_{\text{fix}}$（自动剔除 `Logger` / `System.out` 等日志调用）：每项包含 `(package, type_name, supertypes, callable_name, param_types, return_type, is_static, is_constructor)`；由此计算核心保留调用 $A_{\text{core}} = C_{\text{buggy}}$、修复新增调用 $\Delta_{\text{added}} = C_{\text{fix}} \setminus C_{\text{buggy}}$、修复移除调用 $\Delta_{\text{removed}} = C_{\text{buggy}} \setminus C_{\text{fix}}$。
-   * **引用类型元数据表** `referenced_types`：提取证据区间内所有非基本类型的 `(package, type_name, kind, is_final, is_abstract, super_class, interfaces, accessed_methods, accessed_fields)`。
-   * **策略适用性自动判定标志** `ApplicableStrategies`：
-     * `enable_fp_const_input: bool`：检查 `buggy` 证据中危险调用的实参是否含非常量表达式（如参数、字段、方法返回值）。若原漏洞本身就是“硬编码常量即漏洞”（如 `Cipher.getInstance("DES")` 弱加密算法、`CWE-327`/`CWE-798`），自动设为 `False`，避免误把常量当作安全负例。
-     * `subtypable_types: list`：从 $A_{\text{core}}$ 涉及的核心类型中筛选 `not is_final and not is_primitive` 且对应核心方法 `not is_static` 的类型列表。非空时 `enable_tp_subtype = True`，否则自动设为 `False`（避免继承 `final class String` 引发编译错误）。
-     * `fix_mode: Literal['guard_or_config', 'statement_annotation', 'replace_or_remove']`：
-       * 若 $\Delta_{\text{added}} \neq \emptyset$ 或 `fix` 新增了 `if` / `synchronized` / `try` 控制块 $\rightarrow$ `'guard_or_config'`（完整启用 `tp_4a`、`tp_4b`、`tn_1`）；
-       * 若 `fix` 仅在方法声明头新增了注解（如 `@PreAuthorize`）$\rightarrow$ `'statement_annotation'`（启用 `tp_4a` 将注解标在旁路无关方法上，跳过无语句顺序意义的 `tp_4b`，启用 `tn_1`）；
-       * 若 `fix` 纯粹删除或替换了危险调用（如删除后门或将不安全 API 替换为安全 API）$\rightarrow$ `'replace_or_remove'`（跳过不存在守卫的 `tp_4a`/`tp_4b`，仅启用 `tn_1` 测试安全替换写法）。
-2. **确定性生成原包名极简签名桩（`stub_builder.py`，0 LLM）**：
-
-   * 对 `referenced_types` 中不在容器 JDK 17 标准库（`/root/.sdkman/candidates/java/17.0.12.0-oracle`）内的第三方类或项目内部类，由 Python 代码严格按原 `package` 路径生成 `variants/src/<pkg_path>/<TypeName>.java`；
-   * 精确复原 `class/interface`、`extends/implements` 继承链、字段签名以及所需构造器/方法签名，方法体固定填充单行零逻辑占位（`return null;` / `return 0;` / `return false;` / `{}`）。
-   * **收益**：① 100% 保证候选查询中的 `hasQualifiedName` 与 `getASourceSupertype*()` 在 `variant_db` 上精确解析；② 100% 保证桩文件自身不含任何控制流或漏洞调用（天然满足 `QLM` 的桩纯净性要求）。仅当变体代码额外引用了桩中未覆盖的辅助成员导致 `javac` 报错时，才允许在修复轮次中补充声明级签名。
-
----
-
-### 3.2 四大泛化策略的具体生成规范、保真校验与诊断实现
-
-所有变体由受控 LLM 按下述结构规范统一生成在**中立包与主类** `variants/src/autoql_variants/VariantCases.java`（`package autoql_variants; public class VariantCases`）中，先写出 `seed_buggy` 与 `seed_fixed` 两个基准锚点函数，再构造各个原子变体函数，并由 `javac` 与 `fidelity.py` 逐项硬校验：
-
-#### 策略 1 实现：上下文剥离与表层语法重构（`tp_1_context_refactor`）
-
-* **生成规范**：
-  1. **容器与命名彻底脱敏**：函数签名为 `public void tp_1_context_refactor(...)`（位于 `autoql_variants.VariantCases`），所有形参名、局部变量名、无关字符串常量全部重命名为通用中性标识符（如 `inputVal`、`targetResource`、`resultObj`），不得保留 `spec['evidence']` 中的原业务方法名、原外层类名或原局部变量名。
-  2. **局部语法树等价扰动（保持单函数内不拆子过程）**：
-     * *表达式解耦/内联翻转*：若 `seed_buggy` 将源调用直接内联作为汇调用实参（如 `new File(base, entry.getName())`），在 `tp_1` 中拆解为显式局部变量中转（`String extracted = entry.getName(); File out = new File(base, extracted);`）；反之若 `seed_buggy` 已有局部变量中转，则增加一层局部变量别名赋值或改变紧邻语句组织（如放入单次可达块中）。
-* **`fidelity.py` 确定性校验（CodeQL 查询核对）**：
-  * `tp_1_context_refactor` 内的调用集合必须覆盖 $A_{\text{core}}$ 核心调用，不得包含 $\Delta_{\text{added}}$ 修复调用，且不调用任何 `VariantCases` 内部自定义辅助方法（确保与策略 2 正交）。
-* **`oracle.py` 判定与失败诊断**：
-  * 期望：`tp_1_context_refactor` 行区间内命中数 $\ge 1$。
-  * 若 `seed_buggy` 命中但 `tp_1` 为 0 $\rightarrow$ 输出诊断 `[Dim-1: Context/Syntax Overfit]`，附上 `tp_1` 的 10 行源码，明确指出候选查询过拟合了原包名/类名/方法名/变量名或僵化的紧邻 AST 嵌套关系。
-
-#### 策略 2 实现：依赖链跨过程拉伸与源汇切断（`tp_2_interproc_flow` + `fp_1a_const_input` + `fp_1b_disconnected_flow`）
-
-* **生成规范**：
-  1. **`tp_2_interproc_flow`（跨过程正向拉伸）**：
-     * 将 `tp_1` 中的漏洞执行链沿核心传递变量（污点值、未校验返回值或未配置解析器对象）切分为两个独立实例方法：
-       * 主入口 `public void tp_2_interproc_flow(...)`：执行源获取或前置对象创建，调用私有专属辅助方法 `private void tp2_sink_helper(...)` 将该值/对象作为参数传入（或由 `private <T> tp2_source_helper(...)` 返回该值并在主入口执行危险 Sink）；
-       * 严禁使用编译期常量传递，确保真实跨方法参数/返回值数据流边成立；辅助方法名必须以 `tp2_` 开头且仅被 `tp_2_interproc_flow` 调用。
-  2. **`fp_1a_const_input`（纯常量输入负例，`enable_fp_const_input=True` 时生成）**：
-     * 方法无外部不可信参数且不调用任何 Source 方法，直接将良性编译期字面量（如固定安全文件名 `"readme.txt"`、固定小整数 `8`、静态安全 XML 字符串 `"<root/>"`）传入核心 Sink 调用。
-  3. **`fp_1b_disconnected_flow`（同函数源汇断流负例）**：
-     * 在同一方法内先后写出两段完全独立的语句：① 调用 `seed_buggy` 中的不可信 Source / 前置生产函数，将其返回值赋给局部变量 `ignoredVal` 后不再读取；② 另用全新的安全常量或干净新建对象调用核心 Sink。确保源和汇共存于同一 `Callable` 但无任何数据流或接收者对象关联。
-* **`fidelity.py` 确定性校验**：
-  * `tp_2_interproc_flow` 与其专属 `tp2_*` 辅助方法的并集调用必须覆盖 $A_{\text{core}}$，且存在从 `tp_2_interproc_flow` 到 `tp2_*` 的真实 `MethodCall`；
-  * `fp_1b_disconnected_flow` 必须同时包含 Source 调用与 Sink 调用，且 `java_fidelity.ql` 运行局部数据流 `TaintTracking::localTaint` 验证该 Source 表达式到 Sink 实参/限定符之间**确实不存在流连接**（防止 LLM 误把两者连起来造成假负例）。
-* **`oracle.py` 判定与失败诊断**：
-  * `spans.ql` 将落在 `tp2_*` 辅助函数内的告警自动归并计入 `tp_2_interproc_flow`；
-  * 期望：`tp_2_interproc_flow` 命中 $\ge 1$；`fp_1a_const_input` 命中 $== 0$；`fp_1b_disconnected_flow` 命中 $== 0$。
-  * 唯一诊断表：
-    * `tp_1` 过但 `tp_2` 挂 $\rightarrow$ `[Dim-2: Intraprocedural Only]`（提示改用全局跨过程数据流/状态流，移除同方法限制）；
-    * `fp_1a` 误报 $\rightarrow$ `[Dim-2: Overly Broad Source]`（提示排除编译期常量输入）；
-    * `fp_1a` 静默但 `fp_1b` 误报 $\rightarrow$ `[Dim-2: Disconnected Source-Sink Match]`（提示修复无关联伪数据流边或同函数松散拼凑）。
-
-#### 策略 3 实现：类型层次与多态替换（`tp_3_subtype_polymorphism`，`enable_tp_subtype=True` 时生成）
-
-* **生成规范**：
-  1. 从 `seed_signature.json` 的 `subtypable_types` 中取首个核心非 `final` 基类或接口 $T_{\text{base}}$（例如 `java.util.zip.ZipEntry`、`javax.xml.parsers.DocumentBuilder` 或领域基类）；
-  2. 在 `VariantCases` 内声明静态内部子类：
-     * 若 $T_{\text{base}}$ 为 `interface`：`static abstract class Tp3SubType implements <pkg.T_base> {}`（无需手写无关抽象方法体，声明为 `abstract class` 即可直接在形参 `Tp3SubType sub` 上通过 `javac` 编译并触发多态方法解析）；
-     * 若 $T_{\text{base}}$ 为非 `final` `class`：`static class Tp3SubType extends <pkg.T_base> { ... }`（匹配父类最少参数构造器 `super(...)`）；
-  3. 在 `public void tp_3_subtype_polymorphism(Tp3SubType sub, ...)` 中，以静态类型 `Tp3SubType` 作为接收者或参数走通与 `tp_1` 相同的漏洞路径。
-* **`fidelity.py` 确定性校验**：
-  * CodeQL 验证 `Tp3SubType.getASourceSupertype+()` 包含 $T_{\text{base}}$，且 `tp_3_subtype_polymorphism` 覆盖核心危险调用且不含修复调用。
-* **`oracle.py` 判定与失败诊断**：
-  * 期望：`tp_3_subtype_polymorphism` 命中 $\ge 1$。
-  * 若 `tp_1` 过但 `tp_3` 挂 $\rightarrow$ `[Dim-3: Missing Type-Hierarchy Polymorphism]`（明确指导模型在类型判定上使用 `getASourceSupertype*()` / `getAnAncestor()` 或方法重写谓词，对齐官方查询规范）。
-
-#### 策略 4 实现：伪修复诱饵与等价修复变换（`tp_4a` + `tp_4b` + `tn_1`，按 `fix_mode` 自适应）
-
-* **生成规范**：
-  1. **`tp_4a_wrong_target_or_branch_guard`（错位对象 / 旁路分支伪守卫，`fix_mode` 为 `'guard_or_config'` 或 `'statement_annotation'` 时生成）**：
-     * 方法接收两个同类输入/对象 `realTarget` 与 `decoyTarget`（及布尔条件 `sideCond`）；
-     * 对 `decoyTarget` 完整施加 `fix` 证据中的安全校验或安全配置（如 `if (!decoyTarget.startsWith(safePrefix)) return;`，或在 `if (sideCond) { validate(realTarget); }` 中校验但不中断异常分支），随后让**未受保护**的 `realTarget` 流入危险 Sink。
-  2. **`tp_4b_post_sink_guard`（危险操作后滞后伪守卫，`fix_mode == 'guard_or_config'` 时生成）**：
-     * 对同一受影响对象 `realTarget`，**先执行**危险 Sink 语句，在 Sink 语句的下一行才执行 `fix` 中的校验/异常抛出逻辑（语法和变量访问与 `seed_fixed` 一致，仅控制流时序颠倒）。
-  3. **`tn_1_equivalent_clean_fix`（去补丁私有名 + 守卫极性翻转的等价真修复，始终生成）**：
-     * 对真实流入 Sink 的对象在 Sink 之前实施有效保护，同时强制完成两项变换：
-       * **去私有辅助符号**：若原 `fix` 调用了补丁新定义的项目私有辅助函数/字段/常量名，将其逻辑直接内联为底层表达式，或重命名为 `tn1_cleanCheck(...)`；
-       * **条件分支极性翻转**（当修复含 `if` 守卫时）：若 `seed_fixed` 是“否定条件提前返回/抛异常”（`if (!check(x)) return; sink(x);`），则 `tn_1` 必须改写为等价的“肯定条件块内执行”（`if (check(x)) { sink(x); }`）；反之若 `seed_fixed` 是肯定块包裹，则 `tn_1` 改写为否定条件提前 `return/throw`。
-* **`fidelity.py` 确定性校验**：
-  * `tp_4a` 与 `tp_4b` 必须**同时检出** $A_{\text{core}}$ 危险调用与 $\Delta_{\text{added}}$ 修复特征（杜绝模型漏写诱饵守卫）；
-  * `tp_4b` 中核心危险 Sink 的起始行号必须严格小于（`<`）修复校验语句的起始行号；
-  * `tn_1` 中修复保护语句的起始行号必须小于核心危险 Sink（或包裹 Sink），且不得调用原补丁独有的私有辅助方法名。
-* **`oracle.py` 判定与失败诊断**：
-  * 期望：`tp_4a` 命中 $\ge 1$，`tp_4b` 命中 $\ge 1$，`tn_1` 命中 $== 0$。
-  * 唯一诊断表：
-    * `tp_4a` 挂 $\rightarrow$ `[Dim-4a: Unbound Guard Target]`（守卫仅做了方法/类级存在性判断，未与流入 Sink 的数据流节点或接收者对象绑定）；
-    * `tp_4a` 过但 `tp_4b` 挂 $\rightarrow$ `[Dim-4b: Missing Control-Flow Dominance/Order]`（守卫虽关联了同一变量，但未验证其在控制流上先于 Sink 生效，建议使用 `DataFlow::BarrierGuard` 或控制流前驱约束）；
-    * `seed_fixed` 静默但 `tn_1` 误报 $\rightarrow$ `[Dim-4c: Overfitted Fix Syntax/Symbol]`（查询依赖了补丁私有函数名或只认单一 `if-throw` 分支极性）。
+1. **`AnalysisAgent`（已落地）**：
+   * 产出 `vuln_spec.json`：`buggy` 侧提供完整、不断链的漏洞根因代码片段链（入口 → 传播/状态流转 → 危险汇点）；`fix` 侧仅提供实际修改/新增的修复片段（纯删除式修复不填 `fix` 片段，禁止凑数）。
+2. **`QueryAgent` 提示词前置注入泛化维度规范（`src/autoql/query_agent/prompt_renderer.py`）**：
+   * **设计动机**：现有 `prompt_renderer.py` 仅有一句宽泛的 *"Generalize from the evidence rather than matching incidental syntax"*，未向模型交代具体的泛化评估维度，导致首轮查询容易写出类名/方法名正则硬凑或修复侧单函数死卡，白白浪费后续修复轮次。
+   * **注入方式**：定义与当前已启用变体维度保持同步的模块化规范块 `GENERALIZATION_REQUIREMENTS_BLOCK`，同时注入 `QUERY_SYSTEM_PROMPT`（首轮直接按泛化标准合成）、`COMPILE_REPAIR_SYSTEM_PROMPT`（修编译时禁止退化为硬编码）以及 `SEMANTIC_REPAIR_SYSTEM_PROMPT`（语义修复时按维度要求重构）。
+   * **当前明确考量的两大泛化维度要求（漏洞匹配侧与修复/防护识别侧同等适用）**：
+     1. **维度 1：外层命名与局部语法无关性（`dim1_context_syntax`）**
+        * 只锚定底层 JDK / 第三方库 / 框架契约 API、超类型/接口继承关系（优先使用 `getASourceSupertype*()` / `getAnAncestor()`）以及核心数据流/控制流语义；
+        * **严禁硬编码或用名称正则拟合原项目的外层业务类名、非 `@Override` 业务方法名、形参名、局部变量名或私有字段名**（例如禁止用 `.*introspector.*` 代替 `BeanIntrospector` 接口判断，禁止用 `(get|set).*Property` 写死业务入口方法名）；
+        * **严禁死绑紧邻 AST 父子嵌套关系**：当代码引入显式中间局部变量/别名中转、改换等价循环结构（`while` ↔ `for` ↔ 索引循环）或增加普通代码块包裹时，漏洞检出与修复/屏障识别均须继续成立（修复谓词同样不得绑死原变量名或内联表达式形态）。
+     2. **维度 2：跨函数传播与传递调用弹性（`dim2_interproc_dependency`）**
+        * 当漏洞链路或修复/安全配置步骤跨辅助方法（`caller -> helper`）调用时，查询在**漏洞检出**与**修复识别**两侧均须保持有效；
+        * 对数据流/污点传递型漏洞，优先使用全局跨过程追踪（`TaintTracking::Global` / `DataFlow::Global`），而非仅限单函数的局部流；
+        * 对初始化/配置/注册缺失型漏洞，使用跨方法传递调用关系（如构造器/初始化入口可达的传递调用闭包 `calls*`，或按所属类型聚合配置调用）识别危险配置与安全修复配置，**避免将判断死卡在单一 `getEnclosingCallable()` 内**（仅当漏洞本质确系循环内局部变量累加与同循环边界比较等不可拆分的局部惯用法时，才保留必要的局部循环结构约束）。
+   * **提示词规范模板（嵌入 `prompt_renderer.py`）**：
+     ```markdown
+     # Generalization Requirements (Evaluated Across Both Vulnerability & Fix Variants)
+     Your query will be evaluated not only on the original repository, but also on semantic-preserving variants. Both your positive vulnerability logic AND your fix/sanitizer/guard recognition logic MUST satisfy the active generalization dimensions:
+     1. **Dimension 1 — Naming & Local-Syntax Independence**:
+        - Anchor predicates on underlying JDK/library/framework contract APIs, supertypes/interfaces (`getASourceSupertype*()` / `getAnAncestor()`), and program semantics — NEVER hard-code or regex-match project-specific outer class names, non-`@Override` business method names, field names, or variable names.
+        - Do NOT require rigid adjacent AST parent-child nesting; tolerate intermediate local variables/aliases, equivalent loop forms (`for` / `while` / indexed loops), and statement-block wrappers on both vulnerable and fixed code.
+     2. **Dimension 2 — Interprocedural Propagation Awareness**:
+        - Support cross-method helper delegation (`caller -> helper`) on BOTH the vulnerability path and the fix/configuration path:
+          * For taint/dataflow bugs, prefer `TaintTracking::Global` / `DataFlow::Global` over intraprocedural-only matching.
+          * For configuration/registration bugs, track helper calls transitively from constructors/initializers (or aggregate across the configuring type) rather than restricting checks to a single `getEnclosingCallable()` (keep local loop/block constraints only when the bug is intrinsically a loop-local arithmetic/lock idiom).
+     ```
+   * **可扩展性**：后续接入维度 3（子类多态覆盖）与维度 4（守卫对象绑定、控制流先后顺序与等价修复兼容）时，直接在 `GENERALIZATION_REQUIREMENTS_BLOCK` 追加第 3、4 条即可。
+3. **原仓库硬底线检查（先跑全仓，不过不进 Seed）**：
+   * `QueryAgent` 产出的候选查询编译通过后，**第一步固定扫描完整原仓库 `(orig_buggy_db, orig_fixed_db)`**，使用 `Evaluator` 按 `exact_signature`（及方法签名变更回退）判定 `buggy` 目标命中且 `fixed` 目标消警。
+   * **首次通过备份**：第一条通过原全库硬底线的查询立即备份至 `target_only_verified.ql`（用于离线消融对比泛化优化前后的差异），并作为保底初始值写入 `best_query`。
 
 ---
 
-## 四、外围模块对接与配置汇总（`runtime.py`、`evaluator.py`、`generalization_verifier.py`、`eval_generalization.py`）
+### 3.2 Stage 3：Seed 双库验证与 `AlignmentRouterAgent` 双向归因路由
 
-1. **`runtime.py`（`Limits` 新增整型参数）**：
-   * `enable_generalization_verifier: int = 1`、`enable_variant_oracle: int = 1`、`enable_fixed_alert_audit: int = 1`
-   * `variant_max_regens: int = 3`
-   * `max_free_fixed_non_target_alerts: int = 10`、`hard_cap_fixed_non_target_alerts: int = 50`、`max_triage_samples: int = 5`
-   * 统一共用语义修复预算：`max_semantic_repairs: int = 5`（联动上调 `max_query_attempts: int = 9`、`max_query_model_calls: int = 56`）。
-2. **`evaluator.py` 升级**：
-   * 修复补丁修改目标函数参数签名导致的 `mapping_unknown`（同名唯一回退 + `git diff -U0` 行区间重叠 $>50\%$ 绑定）；
-   * 拆分 `fixed` 库生产代码（排除 `src/test/`）的非目标告警计数 `fixed_non_target_prod_count` 与去重样本源码。
-3. **`generalization_verifier.py` 三层验证串联**：
-   * **Layer 1（编译后 `<10ms`）**：纯非语义静态门禁（仅拦截 `.getFile().getBaseName/RelativePath` 文件名匹配、`.getStartLine()` 行号匹配、`CVE-xxxx`/SHA 字符串、`count(...) = 1`，官方 389 文件 0 误杀）；
-   * **原库差分检查 + 对照备份**：跑 `buggy_db` 与 `fixed_db`；首次满足原版目标差分条件时备份保存 `target_only_verified.ql`；
-   * **Layer 2（调用 `variant_gen.oracle`）**：在冻结的 `variant_db` 上运行候选查询（耗时 ~3s），按上述 4 大维度逐个原子函数核验，失败时仅将未通过的具体原子函数源码与唯一病因反馈给 `semantic_repair`；
-   * **Layer 3（`fixed` 全库生产代码非目标告警分级）**：`<= 10` 条直接放行并记录 `potential_variants.json`；`> 50` 条判定告警爆炸拦截；`11~50` 条抽样最多 5 条判别，仅在半数以上确认为明显误报时拦截并返回具体误报片段。
-4. **`eval_generalization.py` 离线评测脚本**：
-   支持对 `QLCoder`、原版 `autoql`、新版 `autoql`（以及同一运行内的 `target_only_verified.ql` vs. `final.ql`）统一计算：① 4 大泛化维度的变体分项通过率；② 同 CWE 家族跨项目 / 同仓库多 CVE 的 `Transfer_Buggy_Recall` 与 `Transfer_Pair_Discrimination`；③ `fixed` 生产代码非目标告警的中位数与 P90。
+1. **按需懒加载 Seed（节省无效开销）**：
+   * 仅当首次出现通过原全库硬底线的候选查询时，若 `variants/seed_buggy_db` 与 `variants/seed_fixed_db` 尚未构建，才启动 `SeedAgent`（直接读取 `vuln_spec.json` 并按需查阅只读 `/buggy`、`/fixed`，通过双侧隔离按需类路径编译建库）。若整个任务中没有任何查询通过原全库，则完全不消耗 Seed 与变体预算。
+2. **Seed 双库目标匹配口径（已落地）**：
+   * 在 `seed_buggy_db` 与 `seed_fixed_db` 上运行同一条候选查询，目标映射优先级为：`exact_signature` → `normalized_signature` → `class_name + method`（含跨文件回退）。要求 `seed_buggy` 目标命中、`seed_fixed` 目标消警（纯删除修复要求 `seed_fixed` 零告警）。
+3. **未对齐时的双向归因路由（`AlignmentRouterAgent`，仅在 `seed_lock` 锁定前启用）**：
+   * **为什么需要路由**：原库通过但 Seed 未通过，既可能是 `SeedAgent` 精简时漏了父类接口、构造初始化或上游入口（Seed 缺陷），也可能是 `QueryAgent` 写死了原仓库无关调用方、文件名或借提交中的无关重构侥幸过关（Query 缺陷）。
+   * **输入上下文（仅对 Router 可见）**：`vuln_spec.json`、候选 `query.ql`、`seed_buggy_src`/`seed_fixed_src` 源码、原库与 Seed 库的告警位置摘要（必要时可只读检索 `/buggy`、`/fixed` 核实原代码事实）。
+   * **严格单向脱敏输出契约（防止双向迎合作弊）**：
+     ```python
+     class AlignmentRouteDecision(BaseModel):
+         model_config = ConfigDict(extra='forbid')
+         verdict: Literal['REGEN_SEED', 'REPAIR_QUERY', 'UNDETERMINED']
+         rationale: str                        # 内部审计日志（落盘至 router_decisions.jsonl）
+         seed_feedback: str = ''               # 仅 verdict == 'REGEN_SEED' 时非空
+         query_feedback: str = ''              # 仅 verdict == 'REPAIR_QUERY' 时非空
+     ```
+
+     * **红线 1（路由至 `REGEN_SEED`）**：`seed_feedback` **只能描述 Seed 相比 `/buggy`、`/fixed` 或 `vuln_spec` 遗漏/扭曲了哪项真实程序语义**（例如“遗漏了 `implements HttpServletRequest` 接口声明或 `FileUpload.parseRequest` 调用”），**严禁出现任何 CodeQL 谓词名、AST 类名或候选查询逻辑**；重生 Seed **不消耗** `QueryAgent` 的 `semantic_repairs` 预算（受 `seed_semantic_max_regens = 2` 独立限制），重生完成后直接用**当前同一条候选查询**复测 Seed。
+     * **红线 2（路由至 `REPAIR_QUERY`）**：`query_feedback` **只能指出候选 `query.ql` 自身的过拟合假设或逻辑缺陷**（例如“查询限制了非核心外层调用方/文件名，或依赖了与安全修复无关的外围代码差异”），**严禁泄露 `seed_buggy_src` / `seed_fixed_src` 的文件名、行号或源码片段**；随后进入 `QueryAgent` 的 `semantic_repair`（消耗 1 次语义修复轮次）。
+     * **兜底分支（`UNDETERMINED` 或 `router_rounds >= router_max_rounds` / `seed_regens` 耗尽仍未对齐）**：停止在 Seed 上继续拉锯，状态记为 `anchor_unaligned_undetermined`，四维变体结果记为 `not_evaluated`，直接输出手里已通过原仓库硬底线的 `best_query`。
 
 ---
 
-## 五、分步验证与基础实验执行计划
+### 3.3 Stage 4：Seed 锁定与独立变体套件一次性生成（冻结标尺）
 
-1. **里程碑 1（独立验证 `variant_gen` 模块）**：完成 `variant_gen/` 编码，直接用 CLI 在 `batch-20261126` 已有的 `vuln_spec.json` 上运行 `python -m autoql.variant_gen`，拿历史生成的坏查询（方法级粗守卫、补丁名检测、伪流边）与官方标准查询做交叉测试，确认保真门禁通过率、好查询 100% 放行、坏查询按真值表 100% 精准归因。
-2. **里程碑 2（接入 `QueryAgent` 冒烟测试）**：完成 `evaluator.py`、`generalization_verifier.py` 与 `graph.py` 改造，选取 3 个典型 CVE（`CVE-2022-32287`、`CVE-2025-1391`、`CVE-2025-23015`）端到端验证配对备份（`target_only_verified.ql` vs. `final.ql`）与 5 轮语义修复闭环。
-3. **里程碑 3（34 个现成库基线对比 + 同族跨项目库扩展实验）**：收集第一阶段核心实验表（4 维度分项失效率、泛化修复收敛率、跨项目双向区分率增益、以及未收敛案例的瓶颈分类），作为下一阶段叠加前端规约增强与 `quick_eval` 白盒诊断创新点的实验依据。
+当某条候选查询首次同时通过 `(orig_buggy_db, orig_fixed_db)` 与 `(seed_buggy_db, seed_fixed_db)`（即 `anchor_aligned`）时，依次执行以下一次性动作：
+
+1. **锁定 Seed（`variants/seed_lock.json`）**：记录当前 `seed_version`（源码联合 `sha256`）、双库路径与目标映射表。
+2. **调用独立变体生成模块构建变体套件（见 [variant_generation_方案.md](file:///root/code_check/doc/design/variant_generation_方案.md)）**：
+   * 每个已注册的泛化维度独立调用一次通用 `VariantAgent`（输入仅为 `dimension` + `vuln_spec["vulnerability_summary"]` + 锁定的 `seed_buggy_src` / `seed_fixed_src` + 原目标锚点）：
+     * **维度 1（已落地启用）**：`dim1_context_syntax`（`v1_rename_and_reformat`）→ 成对生成 `v1_buggy_db` / `v1_fixed_db` 与 `v1_ground_truth.json`（检验命名与局部语法无关性）；
+     * **维度 2（已落地启用）**：`dim2_interproc_dependency`（`v2_cross_function`）→ 基于锁死 Seed 按规则 A 成对生成 `v2_buggy_db` / `v2_fixed_db` 与 `v2_ground_truth.json`（检验跨函数传播追踪能力，支持不适用类型 `SKIPPED`）；
+     * **维度 3 & 维度 4（扩展插槽，待后续接入）**：`dim3_type_polymorphism`（子类/接口继承覆盖）与 `dim4_guard_completeness`（伪守卫防漏报与等价修复防误报），接入时仅需在 `DIMENSION_SPECS` 注册对应提示词与自检函数，主流程无需改动。
+3. **冻结变体套件（`variants/variant_suite_lock.json`）**：
+   * 记录本次运行启用的全部变体库路径、适用性状态与 `ground_truth`。
+   * **不变性铁律**：自锁定时刻起，**`seed_buggy`、`seed_fixed` 以及全部变体源码与数据库在整个任务剩余生命周期内完全冻结，不再发生任何重生成或修改**。后续每一轮新候选查询均以这同一把固定标尺依次验证：`原全库 -> 锁定 Seed 双库 -> 冻结变体套件`。
+
+---
+
+### 3.4 Stage 5：`best_query` 最优维护、诊断反馈组装与三大停止点
+
+#### 1. `best_query` 的分层排序与单调更新规则
+
+系统在 `QueryState` 中全程维护 `best_query`（结构体含 `query_code`、`query_path`、`candidate`、`anchor_aligned`、`passed_variants`、`total_applicable_variants`、`orig_fixed_non_target_alerts`）以及连续未涨分轮数 `stagnant_rounds: int = 0`。
+
+* **入选硬门槛**：只有 **`orig_verified == True`（通过原全库硬底线）** 的候选查询才有资格参与 `best_query` 评选；一旦 `seed_lock` 已锁定，欲凭变体得分刷新 `best_query` 的候选还必须满足 **`anchor_aligned == True`（通过锁定的 Seed 双库）**，杜绝“为了迎合某个变体而把原库或基准 Seed 改坏”的退化查询覆盖历史最优。
+* **严格单调比较键**：
+  ```text
+  score_tuple(q) = (
+      1 if q.anchor_aligned else 0,     # 已过四库对齐优先于仅过原双库
+      q.passed_variants,                # 通过的适用变体对数量（核心主指标，如 0..N）
+  )
+  ```
+* **`stagnant_rounds` 更新逻辑（每完成一次 `semantic_repair` 候选评估后更新）**：
+  * **首次通过原仓库（尚未进入变体评估）**：初始化 `best_query = q`，`stagnant_rounds = 0`；
+  * **首次达成四库对齐并完成首次变体扫描**：`score_tuple(q)` 从 `(0, 0)` 跃升为 `(1, passed_variants)`，更新 `best_query = q`，记录当前基准最高分 `best_variant_score = passed_variants`，重置 **`stagnant_rounds = 0`**；
+  * **后续语义修复候选 `q_new`**：
+    * 若 `q_new` 通过原全库 + 锁定 Seed 双库，且 **`q_new.passed_variants > best_query.passed_variants`** $\rightarrow$ **成功刷新最高变体得分！** 更新 `best_query = q_new`，重置 **`stagnant_rounds = 0`**；
+    * 其他所有情况（原全库未过、锁定 Seed 未过、或 `q_new.passed_variants <= best_query.passed_variants`）$\rightarrow$ **本轮未涨分！** `best_query` 保持原历史最优不变，**`stagnant_rounds += 1`**。
+      *(注：若在锁定 Seed 之前，`best_query` 已过原全库，但后续因 `REPAIR_QUERY` 连续 2 轮修出的新查询均未能推进到 `anchor_aligned`，同样累计 `stagnant_rounds += 1`，受停止点 2 保护。)*
+
+#### 2. 三大停止点（按序判定）
+
+每次完成候选验证与 `best_query` 更新后，按以下顺序判定是否终止寻优循环：
+
+| 停止点                                        | 触发条件                                                                                                                                     | 终止动作与最终输出                                                                                                                                                                                                                                              | `stop_reason` 标记                                    |
+| :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ |
+| **停止点 1（满分达标停止）**            | 当前查询通过原仓库硬底线 + 锁定 Seed 双库，且**所有已启用且适用的变体对全部通过**（`passed_variants == total_applicable_variants`）  | 立即停止；输出当前查询（即满分 `best_query`）至 `final.ql`，状态记为 `query_verified`                                                                                                                                                                     | `all_variants_passed`                                 |
+| **停止点 2（连续 2 轮不涨分提前停止）** | 手里已存在过原库硬底线的 `best_query`，但接下来**连续 2 轮语义修复均未能刷新 `best_query` 的最高得分**（`stagnant_rounds >= 2`） | 判定在当前证据下已触及泛化能力上限，不再消耗预算震荡；立即提前停止，**输出历史最高分的 `best_query` 至 `final.ql`**，状态记为 `query_verified`                                                                                                      | `early_stop_stagnation`                               |
+| **停止点 3（最大修复轮次上限停止）**    | 已跑满最大语义修复轮次 **`semantic_repairs >= max_semantic_repairs`（`= 5`）**（或编译/总尝试上限耗尽）                            | • **若 `best_query` 非空**（至少过了原仓库硬底线）：**输出历史最高分的 `best_query` 至 `final.ql`**，状态记为 `query_verified`• **若 `best_query` 为空**（5 轮连原仓库硬底线都从未通过）：记为失败 **`budget_exhausted`** | `max_semantic_repairs_reached` / `budget_exhausted` |
+
+#### 3. 面向下一轮 `QueryAgent` 的反馈组装原则（防泄露、给对锚点）
+
+当未触发上述三个停止点、需要继续下一轮 `semantic_repair` 时：
+
+* **以谁为修改基底**：始终将 **`best_query.query_code`**（而非上一轮可能改坏退化的失败候选！）作为下一轮 `QueryAgent` 的修改基线代码，防止模型在一条已经改坏的死胡同分支上越改越偏。
+* **闭卷反馈内容**：仅汇总 `best_query`（及本轮尝试）尚未通过的维度诊断说明（如 `[Dim-1: Vulnerability Naming/Syntax Overfit]`、`[Dim-2: Intraprocedural-Only Fix Recognition]`），**不向 `QueryAgent` 泄露任何变体 `.java` 源码或变体类名/方法名**。
+
+---
+
+## 四、模块目录结构、状态扩展与参数配置
+
+### 4.1 代码目录映射（基于现有 `src/autoql/` 演进）
+
+```text
+/root/code_check/src/autoql/
+├── runtime.py                         # [更新] max_semantic_repairs=5, early_stop_stagnant_rounds=2, router_max_rounds=3 等
+├── llm.py                             # [已支持/扩展] phase 计费与限额: analysis / seed / router / variant / query
+├── run_patch.py                       # [更新] 默认在 full 模式下挂载 VariantOrchestrator (原库 -> Seed 路由 -> 变体 -> 停止点)
+├── analysis_agent/                    # [已完成] 产出完整根因链片段 + 精简修复片段的 vuln_spec.json
+├── query_agent/
+│   ├── state.py                       # [更新] 新增 best_query, target_only_verified_path, stagnant_rounds, stop_reason, variant_suite_lock
+│   ├── graph.py                       # [更新] verify/prep/finish 节点接入 best_query 基底回退与三大停止点判定
+│   └── prompt_renderer.py             # [更新] 支持基于 best_query + 多维泛化诊断渲染 semantic_repair 提示词
+└── variant_gen/
+    ├── schemas.py                     # 状态常量、SeedBundle、SeedLock、VariantSuiteLock、AlignmentRouteDecision
+    ├── seed_extractor.py              # [已完成] 轻量 JDK 检测与双侧按需隔离 CLASSPATH 解析 (0 前置 CodeQL)
+    ├── seed_prompts.py                # [已完成] SeedAgent 提示词
+    ├── seed_verifier.py               # [已完成] 双侧隔离编译 + 建库 + ground_truth 交集最小校验
+    ├── seed_agent.py                  # [已完成] 基于 DeepAgent 的 SeedAgent
+    ├── seed_alignment.py              # [已完成] Seed 双库目标对齐检查 (支持精确签名 -> 归一化签名 -> 类名+方法名降级)
+    ├── alignment_router.py            # [新增] AlignmentRouterAgent: Seed vs Query 双向归因路由与单向脱敏反馈校验
+    ├── variant_prompts.py             # [已完成 Dim 1 & 2, 预留 Dim 3 & 4] 多维度 VariantAgent 提示词与 VariantGroundTruth Schema
+    ├── variant_verifier.py            # [已完成 Dim 1 & 2] 分库构建 + 维度专属确定性自检 + ground_truth 存在性核验
+    ├── variant_agent.py               # [已完成] 参数化多维度通用 VariantAgent (DeepAgent)
+    ├── variant_evaluator.py           # [已完成] 多维度双库并行扫描与四象限诊断生成
+    ├── variant_gate.py                # [升级为统一编排门禁] 串联懒加载 Seed -> Router 路由 -> 锁定生成变体套件 -> 多维扫描汇总
+    └── ql/
+        ├── verify_seed.ql             # [已完成] 提取方法区间、签名与非空方法体状态
+        └── verify_call_edges.ql       # [已完成] 核验维度 2 源内跨方法调用边
+```
+
+### 4.2 `Limits` 核心预算与门禁参数（`src/autoql/runtime.py`）
+
+| 参数名                                                   |     默认值     | 说明                                                                                              |
+| :------------------------------------------------------- | :-------------: | :------------------------------------------------------------------------------------------------ |
+| `max_semantic_repairs`                                 |      `5`      | 停止点 3：最大语义修复轮次上限（联动 `max_query_attempts = 9`、`max_query_model_calls = 56`） |
+| `early_stop_stagnant_rounds`                           |      `2`      | 停止点 2：存在 `best_query` 后连续未刷新最高变体得分的最大容忍轮数                              |
+| `max_compile_repairs`                                  |      `3`      | 编译错误最大修复次数（耗尽时若已有 `best_query` 仍保底输出 `best_query`）                     |
+| `seed_max_model_calls` / `seed_max_tool_calls`       | `25` / `60` | 单次 `SeedAgent` 构建/重生调用上限                                                              |
+| `seed_semantic_max_regens`                             |      `2`      | 未锁定前由 Router 触发 `REGEN_SEED` 的最大重生成次数                                            |
+| `router_max_rounds`                                    |      `3`      | 单任务 `AlignmentRouterAgent` 最大路由调用次数                                                  |
+| `variant_max_model_calls` / `variant_max_tool_calls` | `20` / `40` | 每个维度 `VariantAgent` 的独立调用上限                                                          |
+
+### 4.3 `QueryState` 新增核心状态字段（`src/autoql/query_agent/state.py`）
+
+* `target_only_verified_path: str`：首次通过原全库硬底线的查询备份路径（`target_only_verified.ql`）。
+* `best_query: dict | None`：当前历史最高分合法查询快照（含 `query_code`、`candidate`、`anchor_aligned`、`passed_variants`、`total_applicable_variants`、`dimension_verdicts`）。
+* `stagnant_rounds: int`：自上次刷新 `best_query` 得分以来连续未涨分的语义修复轮数。
+* `stop_reason: str`：终止原因枚举（`all_variants_passed` | `early_stop_stagnation` | `max_semantic_repairs_reached` | `anchor_unaligned_fallback` | `budget_exhausted`）。
+* `seed_lock: dict | None` & `variant_suite_lock: dict | None`：一旦写入即只读冻结的 Seed 锁与变体套件锁。
+
+---
+
+## 五、标准落盘产物与分步实施计划
+
+### 5.1 单次运行标准产物清单（`output/`）
+
+* `vuln_spec.json`：`AnalysisAgent` 产出的漏洞根因链与修复片段规约。
+* `target_only_verified.ql`：首次通过原全库硬底线的候选查询（优化前基线对照）。
+* `final.ql`：终止时输出的最终最优查询（来自 `best_query`）。
+* `result.json`：记录 `final_status`、`stop_reason`、`best_query` 得分摘要、总轮次与成本统计。
+* `variants/`：
+  * `seed_lock.json`、`seed_buggy_db/`、`seed_fixed_db/`、`seed_verification.json`
+  * `router_decisions.jsonl`：`AlignmentRouterAgent` 历次归因判定与脱敏反馈审计记录
+  * `variant_suite_lock.json`：冻结的变体套件清单与各维度得分汇总
+  * `v1_{buggy,fixed}_db/`、`v1_ground_truth.json`、`v2_{buggy,fixed}_db/`、`v2_ground_truth.json`（及后续接入的 `v3_*`、`v4_*`）
+
+### 5.2 分步编码实施顺序
+
+1. **Step 1（实现 `alignment_router.py`）**：基于结构化输出实现 `AlignmentRouterAgent` 与单向脱敏校验器（拦截包含 `.ql` 关键字的 `seed_feedback` 或包含 Seed 代码块的 `query_feedback`），补齐单元测试。
+2. **Step 2（升级 `variant_gate.py` 为完整生命周期门禁）**：串联“首次过原库懒加载 `SeedAgent` → Seed 对齐检查 → 未对齐调 Router 分流重生 Seed 或打回修 Query → 首次四库对齐锁定 Seed 并一次性调用 `VariantAgent` 生成冻结 Dim 1 + Dim 2 变体套件 → 后续候选直接并行扫描冻结变体套件”。
+3. **Step 3（升级 `prompt_renderer.py`、`runtime.py`、`state.py`、`graph.py`、`run_patch.py`）**：在 `QueryAgent` 三阶段提示词中注入 `GENERALIZATION_REQUIREMENTS_BLOCK`（明确声明当前维度 1 与维度 2 泛化准则），并落地 `best_query` 单调更新、`best_query` 修改基底回退、`stagnant_rounds` 计数与三大停止点结算逻辑（含编译耗尽保底输出 `best_query`）。
+4. **Step 4（端到端闭环验证）**：在 4 例代表性 CVE（特别是历史查询在 Dim 1 和 Dim 2 均被抓出真实缺陷的 `011-CVE-2025-48734`）上运行完整 `full` 模式，验证从 `target_only_verified.ql` 到 `final.ql` 的涨分轨迹与停止点触发行为。

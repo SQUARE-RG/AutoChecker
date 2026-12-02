@@ -125,20 +125,20 @@ folio-org__spring-module-core_CVE-2022-4963_2.0.0,success,17,3.5.0,,False
 apache__kylin_CVE-2024-48944_5.0.0,success,8,3.5.0,,False
 apache__axis-axis1-java_CVE-2023-51441_1.3.0,success,8,3.5.0,,False
 apache__kafka_CVE-2025-27818_3.9.0,success,8,,,True
-crate__crate_5.5.1_CVE-2023-51982_5.5.1,success,17,3.9.8,,False
+crate__crate_5.5.1_CVE-2023-51982_5.5.1,success,21,3.9.8,,False,both
 mapfish__mapfish-print_CVE-2020-15231_3.22.0,success,8,,,True
 keycloak_CVE-2025-7784_26.2.5,success,17,3.8.7,,False
 keycloak_CVE-2025-7365_26.0.12,success,17,3.8.7,,False
 opencast_CVE-2025-54380_17.5,success,17,3.9.4,,False
 jena_CVE-2025-49656_jena-5.4.0,success,17,3.9.2,,False
-reactor-netty_CVE-2025-22227_v1.2.8,success,8,3.6.3,,False
+reactor-netty_CVE-2025-22227_v1.2.8,success,17,,8.14.2,True,both
 DSpace_CVE-2025-53622_dspace-7.6.3,success,17,3.8.7,,False
 DSpace_CVE-2025-53621_dspace-7.6.3,success,17,3.8.1,,False
 cxf_CVE-2025-48795_cxf-3.5.10,success,17,3.6.3,,False
 jackrabbit_CVE-2025-53689_jackrabbit-2.23.1-beta,success,11,3.6.3,,False
 tomcat_CVE-2025-53506_11.0.8,failure (Ant),11,,,False
 tomcat_CVE-2025-52520_11.0.8,success,17,,,False,both,1.10.12
-junit-framework_CVE-2025-53103_r5.13.1,success,24,,9.0.0,True
+junit-framework_CVE-2025-53103_r5.13.1,success,24,,8.14,True,both
 graylog2-server_CVE-2025-53106_6.2.3,success,17,3.9.10,,False
 conductor_CVE-2025-26074_v3.21.12,success,17,,8.5,True
 jans_CVE-2025-53003_v1.7.0,success (target reactor; tolerated unrelated nightly dependency errors),11,3.8.7,,False,both,
@@ -180,8 +180,8 @@ jpawebapi_CVE-2025-32961_v1.1.0,success,11,,5.6.4,True
 restapi_CVE-2025-32960_v7.2.6,success,11,,5.4.1,True
 cuba_CVE-2025-32959_7.2.22,success,11,,5.6.4,True
 templating-engine-plugin_CVE-2025-31722_2.5.3,success,17,,8.2,True
-jenkins_CVE-2025-31721_prototype-1.7,success,17,3.8.6,,False
-jenkins_CVE-2025-31720_prototype-1.7,success,17,3.8.6,,False
+jenkins_CVE-2025-31721_prototype-1.7,success,17,3.9.11,,False,both
+jenkins_CVE-2025-31720_prototype-1.7,success,17,3.9.11,,False,both
 simple-queue-plugin_CVE-2025-31723_simple-queue-1.4.6,success,11,3.6.3,,False
 camel_CVE-2025-30177_camel-4.10.2,success,17,3.8.6,,False
 activemq-artemis_CVE-2025-27427_2.39.0,success,17,3.9.9,,False

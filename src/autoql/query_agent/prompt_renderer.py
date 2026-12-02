@@ -3,9 +3,22 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from autoql.prompt.codeql_template_prompt import query_skeleton
 
 
+GENERALIZATION_REQUIREMENTS_BLOCK = """# Generalization Requirements (Evaluated Across Both Vulnerability & Fix Variants)
+Your query will be evaluated not only on the original repository, but also on semantic-preserving variants. Both your positive vulnerability detection logic AND your fix/sanitizer/guard recognition logic MUST satisfy the active generalization dimensions:
+1. **Dimension 1 — Naming & Local-Syntax Independence**:
+   - Anchor predicates on underlying JDK, third-party library, or framework contract APIs, supertypes/interfaces (`getASourceSupertype*()` / `getAnAncestor()`), and core dataflow/control-flow semantics.
+   - NEVER hard-code or regex-match project-specific outer class names, non-`@Override` business method names, field names, or local variable names (for example, check an interface/supertype via `getASourceSupertype*()` instead of regex-matching a concrete class name, and model API/reflective behavior semantically instead of regex-matching project helper method names).
+   - Do NOT require rigid adjacent AST parent-child nesting; tolerate intermediate local variables/aliases, equivalent loop forms (`for` / `while` / indexed loops), and ordinary block wrappers `{ ... }` on BOTH vulnerable and fixed code.
+2. **Dimension 2 — Interprocedural Propagation Awareness**:
+   - Support cross-method helper delegation (`caller -> helper`) on BOTH the vulnerability path and the fix/configuration path:
+     * For taint/dataflow vulnerabilities, prefer global interprocedural tracking (`TaintTracking::Global` / `DataFlow::Global`) over intraprocedural-only matching.
+     * For configuration/registration vulnerabilities, track helper calls transitively from constructors/initializers (e.g. `calls*` / transitive invocation closure) or aggregate across the configuring type rather than restricting checks to a single `getEnclosingCallable()` (retain loop-local constraints only when the bug is intrinsically a loop-local arithmetic/lock idiom).
+"""
+
+
 QUERY_SYSTEM_PROMPT = """You are a CodeQL expert specializing in software security, static analysis, and Java query development.
 
-Your task is to synthesize a complete Java CodeQL query from the provided evidence-backed vulnerability context.
+Your task is to synthesize a complete, generalizable Java CodeQL query from the provided evidence-backed vulnerability context.
 # Task
 ## Step 1: Understand the vulnerability
 Use the vulnerability summary and source evidence to identify:
@@ -21,6 +34,7 @@ Use fixed evidence to understand how vulnerable and safe behavior differ, but do
 
 Use the available tools when AST structure or CodeQL API usage is uncertain.
 
+""" + GENERALIZATION_REQUIREMENTS_BLOCK + """
 # Tools Usage
 -  get_evidence_ast: get the Java CodeQL AST for one or more evidence ranges to understand the actual AST classes and parent/child relationships.
     Example:
@@ -106,7 +120,7 @@ get_doc_detail({"queries": [
 ]})
 
 # Note
-Do not hard-code project-specific file names, locations, commit IDs, or CVE IDs. Return one complete repaired query, not a patch or fragment.
+Do not hard-code project-specific file names, outer business class/method/variable names, locations, commit IDs, or CVE IDs, and preserve interprocedural/generalizable semantics while repairing compilation errors. Return one complete repaired query, not a patch or fragment.
 For Java CodeQL, method invocations are represented by MethodCall; MethodAccess is not a valid Java CodeQL type.
 
 # OUTPUT FORMAT
@@ -235,6 +249,7 @@ Use the available tools when AST structure or CodeQL API usage is uncertain.
 Do not hard-code file paths, source locations, commit/CVE IDs, or project-specific names merely to obtain a target hit.
 Return a complete query using valid Java CodeQL syntax and APIs.
 
+""" + GENERALIZATION_REQUIREMENTS_BLOCK + """
 # Tools Usage
 -  get_evidence_ast: get the Java CodeQL AST for one or more evidence ranges to understand the actual AST classes and parent/child relationships.
 

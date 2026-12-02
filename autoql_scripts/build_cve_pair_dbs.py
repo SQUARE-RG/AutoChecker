@@ -275,7 +275,10 @@ def changed_java_files(repo: Path, bug: str, fix: str) -> list[str]:
     if not parent_match:
         raise RuntimeError(f"cannot determine parent of fix commit {fix}")
     parent = parent_match.group(1)
-    run(["git", "fetch", "--no-tags", "--depth", "1", "origin", parent], cwd=repo)
+    available = run(["git", "cat-file", "-e", f"{parent}^{{commit}}"],
+                    cwd=repo, check=False)
+    if available.returncode:
+        run(["git", "fetch", "--no-tags", "--depth", "1", "origin", parent], cwd=repo)
     result = run(["git", "diff", "--name-only", parent, fix, "--", "*.java"], cwd=repo)
     paths = [x for x in result.stdout.splitlines() if x.endswith(".java")]
     main = [x for x in paths if "/src/main/" in f"/{x}"]
@@ -434,6 +437,16 @@ def build_environment(build: dict[str, str], repo: Path,
             if not home or not Path(home).exists():
                 raise RuntimeError(f"Gradle {tool_version} is required but is not configured/installed")
             prefixes.insert(0, str(Path(home) / "bin"))
+        raw_proxy = env.get("HTTPS_PROXY") or env.get("https_proxy")
+        gradle_opts = env.get("GRADLE_OPTS", "")
+        if raw_proxy and ".proxyHost=" not in gradle_opts:
+            proxy = urlparse(raw_proxy)
+            if proxy.hostname and proxy.port and not proxy.username and not proxy.password:
+                proxy_opts = (
+                    f"-Dhttp.proxyHost={proxy.hostname} -Dhttp.proxyPort={proxy.port} "
+                    f"-Dhttps.proxyHost={proxy.hostname} -Dhttps.proxyPort={proxy.port}"
+                )
+                env["GRADLE_OPTS"] = f"{gradle_opts} {proxy_opts}".strip()
     elif build.get("ant_version"):
         tool, tool_version = "ant", build["ant_version"]
         home = versions.get("ant", {}).get(tool_version)

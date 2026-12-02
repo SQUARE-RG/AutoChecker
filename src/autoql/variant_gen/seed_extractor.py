@@ -59,7 +59,13 @@ def _discover_worktree_bytecode(worktree: Path | None) -> tuple[list[Path], list
         cur = Path(dirpath)
         dirnames[:] = [d for d in dirnames if d not in ('.git', 'test-classes', 'node_modules')]
         if cur.name == 'classes' and cur.parent.name in ('target', 'build', 'output', 'WEB-INF'):
-            class_roots.add(cur)
+            added_sub = False
+            for sub in (cur / 'main', cur / 'java' / 'main', cur / 'thrifty'):
+                if sub.is_dir():
+                    class_roots.add(sub)
+                    added_sub = True
+            if not added_sub or any(f.endswith('.class') for f in filenames):
+                class_roots.add(cur)
             dirnames[:] = []
             continue
         for fname in filenames:
@@ -296,11 +302,20 @@ def _assemble_side_classpath(
             cp_seen.add(entry)
             cp_entries.append(entry)
 
-    # Always mount this side's own compiled class roots and worktree jars first
+    # Always mount this side's own compiled class roots and worktree jars first.
+    # Collapse directories with many jars (e.g. unpacked *-bin/lib/*.jar dists) into
+    # standard Java classpath wildcards `dir/*` to stay well under Linux MAX_ARG_STRLEN (128 KiB).
     for root in class_roots:
         add_cp(str(root))
+    jars_by_parent: dict[Path, list[Path]] = {}
     for jar in wt_jars:
-        add_cp(str(jar))
+        jars_by_parent.setdefault(jar.parent, []).append(jar)
+    for parent, group in jars_by_parent.items():
+        if len(group) >= 10:
+            add_cp(f'{parent}/*')
+        else:
+            for jar in group:
+                add_cp(str(jar))
 
     exact_worktree: list[dict[str, Any]] = []
     heuristic_cache_jar: list[dict[str, Any]] = []
