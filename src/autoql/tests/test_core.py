@@ -100,6 +100,91 @@ class EvaluationTests(unittest.TestCase):
             data['runs'][0]['results'][0]['locations'] = [self.loc(line=18)]
             self.assertTrue(evaluator.evaluate(data, {'runs': [{'results': []}]})['verified'])
 
+    def test_evaluator_ignores_method_start_and_matches_overloads_and_sig_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # method_start deliberately differs from buggy_methods (simulates vul/fix drift)
+            # and includes duplicate rows for the same (file, class, method).
+            (root / 'fix_info.csv').write_text(
+                'cve_id,commit,file,class,method,method_start\n'
+                'case,c1,module/src/Foo.java,Foo,target,999\n'
+                'case,c2,module/src/Foo.java,Foo,target,888\n'
+            )
+            (root / 'codeql-database.yml').write_text('sourceLocationPrefix: /repo\n')
+            ov1_buggy = {'file': 'module/src/Foo.java', 'class_name': 'Foo', 'method': 'target',
+                         'signature': 'target(java.lang.String)', 'start_line': 10, 'end_line': 20}
+            ov2_buggy = {'file': 'module/src/Foo.java', 'class_name': 'Foo', 'method': 'target',
+                         'signature': 'target(java.lang.String,int)', 'start_line': 25, 'end_line': 35}
+            # Fixed side changes parameter signature and line numbers.
+            ov1_fixed = {'file': 'module/src/Foo.java', 'class_name': 'Foo', 'method': 'target',
+                         'signature': 'target(java.lang.String,boolean)', 'start_line': 40, 'end_line': 55}
+            task = SimpleNamespace(dataset_dir=tmp, cve_id='case', buggy_commit='old',
+                                   fix_commit='new', repo_path=tmp,
+                                   buggy_db_path=tmp, fixed_db_path=tmp)
+            evaluator = Evaluator(task, [ov1_buggy, ov2_buggy], [ov1_fixed])
+            self.assertEqual(len(evaluator.targets), 2)
+            self.assertEqual(len(evaluator.fixed_targets), 1)
+            self.assertFalse(evaluator.mapping_unknown)
+            # Hit in second overload on buggy, disappeared on fixed -> verified
+            buggy_sarif = {'runs': [{'results': [{'locations': [self.loc(line=30)]}]}]}
+            fixed_empty = {'runs': [{'results': []}]}
+            self.assertTrue(evaluator.evaluate(buggy_sarif, fixed_empty)['verified'])
+            # Alert remaining on fixed renamed-signature method -> still_present
+            fixed_still = {'runs': [{'results': [{'locations': [self.loc(line=48)]}]}]}
+            res = evaluator.evaluate(buggy_sarif, fixed_still)
+            self.assertEqual(res['fixed_target_status'], 'still_present')
+            self.assertFalse(res['verified'])
+
+    def test_evaluator_raises_when_file_class_method_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'fix_info.csv').write_text(
+                'cve_id,commit,file,class,method,method_start\n'
+                'case,old,module/src/Foo.java,Foo,missingMethod,10\n'
+            )
+            task = SimpleNamespace(dataset_dir=tmp, cve_id='case', buggy_commit='old',
+                                   fix_commit='new', repo_path=tmp,
+                                   buggy_db_path=tmp, fixed_db_path=tmp)
+            other = {'file': 'module/src/Foo.java', 'class_name': 'Foo', 'method': 'other',
+                     'signature': 'other()', 'start_line': 10, 'end_line': 20}
+            with self.assertRaises(ValueError):
+                Evaluator(task, [other], [other])
+
+    def test_evaluator_falls_back_to_top_level_class_for_nested_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # fix_info.csv records outer top-level class name, while CodeQL extracts inner class name.
+            (root / 'fix_info.csv').write_text(
+                'cve_id,commit,file,class,method,method_start\n'
+                'case,old,module/src/Foo.java,Foo,doCheck,200\n'
+            )
+            (root / 'codeql-database.yml').write_text('sourceLocationPrefix: /repo\n')
+            inner_buggy = {'file': 'module/src/Foo.java', 'class_name': 'DescriptorImpl',
+                           'top_level_class': 'Foo', 'method': 'doCheck',
+                           'signature': 'doCheck(java.lang.String)', 'start_line': 190, 'end_line': 205}
+            inner_fixed = {**inner_buggy, 'start_line': 200, 'end_line': 215}
+            task = SimpleNamespace(dataset_dir=tmp, cve_id='case', buggy_commit='old',
+                                   fix_commit='new', repo_path=tmp,
+                                   buggy_db_path=tmp, fixed_db_path=tmp)
+            evaluator = Evaluator(task, [inner_buggy], [inner_fixed])
+            self.assertEqual(len(evaluator.targets), 1)
+            self.assertEqual(evaluator.targets[0]['class_name'], 'DescriptorImpl')
+            self.assertEqual(len(evaluator.fixed_targets), 1)
+            buggy_sarif = {'runs': [{'results': [{'locations': [self.loc(line=195)]}]}]}
+            fixed_empty = {'runs': [{'results': []}]}
+            self.assertTrue(evaluator.evaluate(buggy_sarif, fixed_empty)['verified'])
+
+    def test_target_deleted_in_patch_handles_myers_aligned_braces(self):
+        from autoql.query_agent.evaluator import _target_deleted_in_patch
+        target = {'start_line': 151, 'end_line': 194}
+        # 5 isolated '}' / '}else {' lines skipped by Myers diff out of 44 total lines
+        deleted_lines = set(range(151, 195)) - {157, 159, 168, 182, 192}
+        self.assertTrue(_target_deleted_in_patch(target, deleted_lines))
+        # Declaration line NOT deleted -> conservatively false
+        self.assertFalse(_target_deleted_in_patch(target, set(range(152, 195))))
+        # Only a tiny slice deleted -> conservatively false
+        self.assertFalse(_target_deleted_in_patch(target, {151, 152, 153}))
+
 
 class InputTemplateTests(unittest.TestCase):
     def test_select_project_by_cve_or_commit(self):

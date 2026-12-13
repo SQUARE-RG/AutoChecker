@@ -11,10 +11,20 @@ from autoql.timing import timed
 
 
 STRUCTURE_QUERY = '''import java
+
+string topLevelClassName(RefType t) {
+  exists(RefType top |
+    top = t.getEnclosingType*() and
+    not exists(top.getEnclosingType()) and
+    result = top.getName()
+  )
+}
+
 from Callable c
 where c.fromSource()
 select c.getFile().getRelativePath() as file,
        c.getDeclaringType().getName() as class_name,
+       topLevelClassName(c.getDeclaringType()) as top_level_class,
        c.getName() as method,
        c.getSignature() as signature,
        c.getLocation().getStartLine() as start_line,

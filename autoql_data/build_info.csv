@@ -33,7 +33,7 @@ apache__myfaces_CVE-2011-4367_2.0.11,success,8,3.5.0,,False
 spring-cloud__spring-cloud-config_CVE-2020-5405_2.1.6.RELEASE,success,8,3.5.0,,False
 spring-cloud__spring-cloud-config_CVE-2020-5410_2.1.8.RELEASE,success,8,3.5.0,,False
 x-stream__xstream_CVE-2021-21345_1.4.15,success,8,3.5.0,,False
-codehaus-plexus__plexus-utils_CVE-2017-1000487_3.0.15,success,8,3.5.0,,False
+codehaus-plexus__plexus-utils_CVE-2017-1000487_3.0.15,success,8,3.5.0,,False,both,
 asf__james-project_CVE-2022-22931_3.6.0,success,8,,6.8.2,False
 DSpace__DSpace_CVE-2022-31194_5.10,success,8,3.5.0,,False
 DSpace__DSpace_CVE-2022-31195_5.10,success,8,3.5.0,,False
@@ -41,7 +41,7 @@ xwiki__xwiki-commons_CVE-2022-24897_12.6.6,success,8,3.5.0,,False
 apache__dolphinscheduler_CVE-2022-26884_2.0.5,success,8,3.5.0,,False
 kubernetes-client__java_CVE-2020-8570_client-java-parent-9.0.1,success,8,3.5.0,,False
 jenkinsci__git-client-plugin_CVE-2019-10392_2.8.4,success,8,3.5.0,,False
-jenkinsci__perfecto-plugin_CVE-2020-2261_1.17,success,8,3.5.0,,False
+jenkinsci__perfecto-plugin_CVE-2020-2261_1.17,success,8,3.5.0,,False,both,
 nahsra__antisamy_CVE-2017-14735_1.5.6,success,17,3.9.8,,False
 nahsra__antisamy_CVE-2016-10006_1.5.3,success,17,3.9.8,,False
 jenkinsci__workflow-cps-global-lib-plugin_CVE-2022-25174_544.vff04fa68714d,success,8,3.5.0,,False
@@ -63,7 +63,7 @@ yamcs__yamcs_CVE-2023-45278_5.8.6,success,17,3.9.8,,False
 yamcs__yamcs_CVE-2023-45277_5.8.6,success,17,3.9.8,,False
 jenkinsci__workflow-cps-plugin_CVE-2022-25173_2646.v6ed3b5b01ff1,success,17,3.9.8,,False
 alibaba__nacos_CVE-2021-44667_2.0.3,success,8,3.5.0,,False
-apache__uima-uimaj_CVE-2022-32287_3.3.0,success,8,3.5.0,,False
+apache__uima-uimaj_CVE-2022-32287_3.3.0,success,8,3.5.0,,False,both,
 apache__jspwiki_CVE-2019-10077_2.11.0.M3,success,8,3.5.0,,False
 apache__jspwiki_CVE-2019-10078_2.11.0.M3,success,8,3.5.0,,False
 apache__jspwiki_CVE-2019-10076_2.11.0.M3,success,8,3.5.0,,False
@@ -122,8 +122,8 @@ apache__dolphinscheduler_CVE-2022-34662_2.0.9,success,8,3.5.0,,False
 apache__camel_CVE-2018-8041_2.20.3,success,8,3.5.0,,False
 jeecgboot__jeecgboot_CVE-2022-45206_3.4.3,success,8,3.5.0,,False
 folio-org__spring-module-core_CVE-2022-4963_2.0.0,success,17,3.5.0,,False
-apache__kylin_CVE-2024-48944_5.0.0,success,8,3.5.0,,False
-apache__axis-axis1-java_CVE-2023-51441_1.3.0,success,8,3.5.0,,False
+apache__kylin_CVE-2024-48944_5.0.0,failure (unresolved Kylin Maven dependencies),8,3.5.0,,False,both,
+apache__axis-axis1-java_CVE-2023-51441_1.3.0,success,8,3.5.0,,False,both,
 apache__kafka_CVE-2025-27818_3.9.0,success,8,,,True
 crate__crate_5.5.1_CVE-2023-51982_5.5.1,success,21,3.9.8,,False,both
 mapfish__mapfish-print_CVE-2020-15231_3.22.0,success,8,,,True
@@ -169,8 +169,8 @@ inlong_CVE-2025-27522_2.1.0-RC0,success,8,3.6.1,,False
 spring-framework_CVE-2025-22233_v6.2.6,success (Kotlin),24,,8.14.3,True
 cloudbees-jenkins-advisor-plugin_CVE-2025-47885_374.v194b_d4f0c8c8,success,17,3.8.6,,False
 webdrivermanager_CVE-2025-4641_webdrivermanager-6.0.1,success,17,3.9.11,,False
-iotdb_CVE-2025-26795_v1.3.3,success,8,3.9.11,,False
-iotdb_CVE-2025-26864_v1.3.3,success,8,3.9.11,,False
+iotdb_CVE-2025-26795_v1.3.3,success,8,3.9.11,,False,both,
+iotdb_CVE-2025-26864_v1.3.3,success,8,3.9.11,,False,both,
 jetty.project_CVE-2025-1948_jetty-12.0.16,success,17,3.9.11,,False
 console_CVE-2025-2901_v3.7.10,success,11,3.8.5,,False
 keycloak_CVE-2025-3910_26.2.1,success,17,3.8.7,,False
@@ -197,7 +197,7 @@ keycloak_CVE-2025-1391_26.1.2,success,17,3.8.7,,False
 keycloak_CVE-2025-0604_26.1.2,success,17,3.8.7,,False
 tomcat_CVE-2025-24813_11.0.2,failure (Ant),11,,,False
 local-s3_CVE-2025-27136_1.20,success,17,,7.5,True
-emissary_CVE-2025-27508_8.23.0,success,11,3.6.3,,False
+emissary_CVE-2025-27508_8.23.0,success,11,3.6.3,,False,both,
 OpenDJ_CVE-2025-27497_4.9.2,success,8,3.6.3,,False
 solon_CVE-2025-1584_v3.0.8,success,17,3.9.10,,False
 cassandra-lucene-index_CVE-2025-26511_cassandra-4.0.16-1.0.0,success,8,3.6.3,,False

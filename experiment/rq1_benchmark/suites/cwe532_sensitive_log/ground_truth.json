@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "suite_id": "cwe532_sensitive_log",
+  "cwe": "CWE-532",
+  "title": "Insertion of Sensitive Information (Password / Auth Token) into Log File",
+  "mechanism": "Sensitive credential variables (password, authToken) flow into logging API calls (Logger.info / Logger.error), while non-sensitive identifiers (username, nullToken, stringTokenizer, parser tokenImage[]) must not alert.",
+  "codeql_version": "2.23.3",
+  "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-532",
+  "aligned_cves": [
+    "CVE-2025-26795",
+    "CVE-2025-26864"
+  ],
+  "default_threat_models": [],
+  "src_files": [
+    "Test.java",
+    "TokenSequenceParserTest.java"
+  ],
+  "stubs": [
+    "apache-log4j-2.14.1"
+  ],
+  "official_queries": [
+    {
+      "id": "SensitiveInfoLog",
+      "role": "primary",
+      "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-532/SensitiveInfoLog.ql",
+      "expected_file": "expected/SensitiveLogInfo.expected",
+      "threat_models": [],
+      "expected_positive_ids": [
+        "pos_log_password",
+        "pos_log_auth_token"
+      ]
+    }
+  ],
+  "counts": {
+    "positive_cases": 2,
+    "official_positive_sites": 2,
+    "negative_cases": 5,
+    "known_official_spurious": 0
+  },
+  "expected_positives": [
+    {
+      "id": "pos_log_password",
+      "file": "Test.java",
+      "official_lines": [
+        7
+      ],
+      "accept_lines": [
+        7
+      ],
+      "subgroup": "sensitive_credential_log",
+      "desc": "logger.info(\"User's password is: \" + password)"
+    },
+    {
+      "id": "pos_log_auth_token",
+      "file": "Test.java",
+      "official_lines": [
+        8
+      ],
+      "accept_lines": [
+        8
+      ],
+      "subgroup": "sensitive_credential_log",
+      "desc": "logger.error('Auth failed for: ' + authToken)"
+    }
+  ],
+  "expected_negatives": [
+    {
+      "id": "neg_log_username",
+      "file": "Test.java",
+      "lines": [
+        9
+      ],
+      "subgroup": "non_sensitive_var",
+      "desc": "logger.error('Auth failed for: ' + username)"
+    },
+    {
+      "id": "neg_log_null_token",
+      "file": "Test.java",
+      "lines": [
+        10
+      ],
+      "subgroup": "non_sensitive_token_name",
+      "desc": "logger.error('Auth failed for: ' + nullToken)"
+    },
+    {
+      "id": "neg_log_string_tokenizer",
+      "file": "Test.java",
+      "lines": [
+        11
+      ],
+      "subgroup": "non_sensitive_token_name",
+      "desc": "logger.error('Auth failed for: ' + stringTokenizer)"
+    },
+    {
+      "id": "neg_parser_iface_token_image",
+      "file": "TokenSequenceParserTest.java",
+      "lines": [
+        14
+      ],
+      "subgroup": "parser_token_fp",
+      "desc": "TokenSequenceParserTest: logger.info(... + tokenImage[0])"
+    },
+    {
+      "id": "neg_parse_exc_token_image",
+      "file": "TokenSequenceParserTest.java",
+      "lines": [
+        25
+      ],
+      "subgroup": "parser_token_fp",
+      "desc": "ParseExceptionTest: logger.info(... + tokenImage[0])"
+    }
+  ],
+  "known_official_spurious": []
+}

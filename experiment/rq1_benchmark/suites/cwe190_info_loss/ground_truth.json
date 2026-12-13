@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "suite_id": "cwe190_info_loss",
+  "cwe": "CWE-190",
+  "title": "Narrowing Assignment / Integer Overflow (long -> int Information Loss)",
+  "mechanism": "Narrowing arithmetic/accumulation from long into int (compound assignment += or explicit (int) narrowing in accumulation loops) causes truncation and integer overflow (matches Tomcat CVE-2025-52520 Request.parseParts: int postSize = 0; postSize += (int) part.getSize(), fixed to long + Math.addExact).",
+  "codeql_version": "2.23.3",
+  "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-190/semmle/tests",
+  "aligned_cves": [
+    "CVE-2025-52520"
+  ],
+  "default_threat_models": [],
+  "src_files": [
+    "Test.java"
+  ],
+  "stubs": [
+    "apache-commons-lang3-3.7"
+  ],
+  "official_queries": [
+    {
+      "id": "InformationLoss",
+      "role": "primary",
+      "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Likely Bugs/Arithmetic/InformationLoss.ql",
+      "expected_file": "expected/InformationLoss.expected",
+      "threat_models": [],
+      "expected_positive_ids": [
+        "pos_loop_int_plus_long",
+        "pos_array_elem_plus_long",
+        "pos_array_call_plus_long"
+      ]
+    }
+  ],
+  "counts": {
+    "positive_cases": 3,
+    "official_positive_sites": 3,
+    "negative_cases": 5,
+    "known_official_spurious": 1
+  },
+  "expected_positives": [
+    {
+      "id": "pos_loop_int_plus_long",
+      "file": "Test.java",
+      "official_lines": [
+        68
+      ],
+      "accept_lines": [
+        68
+      ],
+      "subgroup": "local_var_narrowing",
+      "desc": "int i = 0; while (i < 1000000) { i += getLargeNumber(); }"
+    },
+    {
+      "id": "pos_array_elem_plus_long",
+      "file": "Test.java",
+      "official_lines": [
+        289
+      ],
+      "accept_lines": [
+        289
+      ],
+      "subgroup": "array_elem_narrowing",
+      "desc": "int[] arr; while (arr[2] < 1000000) { arr[2] += getLargeNumber(); }"
+    },
+    {
+      "id": "pos_array_call_plus_long",
+      "file": "Test.java",
+      "official_lines": [
+        293
+      ],
+      "accept_lines": [
+        293
+      ],
+      "subgroup": "array_elem_narrowing",
+      "desc": "getAnIntArray()[0] += getLargeNumber();"
+    }
+  ],
+  "expected_negatives": [
+    {
+      "id": "neg_loop_long_plus_long",
+      "file": "Test.java",
+      "lines": [
+        76
+      ],
+      "method_range": [
+        72,
+        78
+      ],
+      "subgroup": "info_loss_direct_counterpart",
+      "desc": "GOOD: long i = 0; while (i < 1000000) { i += getLargeNumber(); }"
+    },
+    {
+      "id": "neg_explicit_widened_mult",
+      "file": "Test.java",
+      "lines": [
+        50
+      ],
+      "subgroup": "safe_widened_long",
+      "desc": "GOOD: long timeInNanos = (long) timeInSeconds * 1000000000;"
+    },
+    {
+      "id": "neg_explicit_widened_sub",
+      "file": "Test.java",
+      "lines": [
+        123
+      ],
+      "subgroup": "safe_widened_long",
+      "desc": "GOOD: long j = (long) i - 1;"
+    },
+    {
+      "id": "neg_widened_add_1L",
+      "file": "Test.java",
+      "lines": [
+        181
+      ],
+      "subgroup": "safe_widened_long",
+      "desc": "GOOD: long l = i + 1L;"
+    },
+    {
+      "id": "neg_widened_uncontrolled_10L",
+      "file": "Test.java",
+      "lines": [
+        235
+      ],
+      "subgroup": "safe_widened_long",
+      "desc": "GOOD: long widened = data + 10L;"
+    }
+  ],
+  "known_official_spurious": [
+    {
+      "id": "spurious_small_const_long",
+      "file": "Test.java",
+      "official_lines": [
+        87
+      ],
+      "accept_lines": [
+        87
+      ],
+      "desc": "int i = 0; long j = 100; i += j; (explicitly annotated as FALSE POSITIVE in official Test.java)"
+    }
+  ]
+}

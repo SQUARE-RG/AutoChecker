@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "suite_id": "cwe022_zipslip",
+  "cwe": "CWE-022",
+  "title": "Zip Slip / Archive Extraction Path Traversal",
+  "mechanism": "Archive entry name (ZipEntry.getName / JarEntry.getName) flows into file-system write/output sinks without canonical/normalized destination directory prefix validation.",
+  "codeql_version": "2.23.3",
+  "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-022/semmle/tests",
+  "aligned_cves": [
+    "CVE-2022-25842",
+    "CVE-2022-32287"
+  ],
+  "default_threat_models": [],
+  "src_files": [
+    "ZipTest.java"
+  ],
+  "stubs": [],
+  "official_queries": [
+    {
+      "id": "ZipSlip",
+      "role": "primary",
+      "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-022/ZipSlip.ql",
+      "expected_file": "expected/ZipSlip.expected",
+      "threat_models": [],
+      "expected_positive_ids": [
+        "pos_file_output_stream",
+        "pos_random_access_file",
+        "pos_file_writer"
+      ]
+    }
+  ],
+  "counts": {
+    "positive_cases": 3,
+    "official_positive_sites": 3,
+    "negative_cases": 5,
+    "known_official_spurious": 0
+  },
+  "expected_positives": [
+    {
+      "id": "pos_file_output_stream",
+      "file": "ZipTest.java",
+      "official_lines": [
+        9
+      ],
+      "accept_lines": [
+        9
+      ],
+      "subgroup": "zip_slip_io",
+      "desc": "m1: new FileOutputStream(file) using unsanitized ZipEntry.getName()"
+    },
+    {
+      "id": "pos_random_access_file",
+      "file": "ZipTest.java",
+      "official_lines": [
+        10
+      ],
+      "accept_lines": [
+        10
+      ],
+      "subgroup": "zip_slip_io",
+      "desc": "m1: new RandomAccessFile(file, 'rw') using unsanitized ZipEntry.getName()"
+    },
+    {
+      "id": "pos_file_writer",
+      "file": "ZipTest.java",
+      "official_lines": [
+        11
+      ],
+      "accept_lines": [
+        11
+      ],
+      "subgroup": "zip_slip_io",
+      "desc": "m1: new FileWriter(file) using unsanitized ZipEntry.getName()"
+    }
+  ],
+  "expected_negatives": [
+    {
+      "id": "neg_m2_canonical_prefix",
+      "file": "ZipTest.java",
+      "lines": [
+        21
+      ],
+      "method_range": [
+        14,
+        22
+      ],
+      "subgroup": "canonical_guard",
+      "desc": "m2: getCanonicalFile().toPath().startsWith(dir.getCanonicalPath())"
+    },
+    {
+      "id": "neg_m3_normalize_prefix",
+      "file": "ZipTest.java",
+      "lines": [
+        29
+      ],
+      "method_range": [
+        24,
+        30
+      ],
+      "subgroup": "normalize_guard",
+      "desc": "m3: toPath().normalize().startsWith(dir.toPath())"
+    },
+    {
+      "id": "neg_m4_interproc_validate",
+      "file": "ZipTest.java",
+      "lines": [
+        42
+      ],
+      "method_range": [
+        32,
+        43
+      ],
+      "subgroup": "interprocedural_guard",
+      "desc": "m4: interprocedural validate(dir, file) canonical check"
+    },
+    {
+      "id": "neg_m5_abs_normalize_prefix",
+      "file": "ZipTest.java",
+      "lines": [
+        52
+      ],
+      "method_range": [
+        45,
+        53
+      ],
+      "subgroup": "normalize_guard",
+      "desc": "m5: toAbsolutePath().normalize().startsWith(absdir)"
+    },
+    {
+      "id": "neg_m6_files_new_output_stream",
+      "file": "ZipTest.java",
+      "lines": [
+        61
+      ],
+      "method_range": [
+        55,
+        62
+      ],
+      "subgroup": "canonical_guard",
+      "desc": "m6: canonicalTarget.startsWith(canonicalDest + File.separator) + Files.newOutputStream"
+    }
+  ],
+  "known_official_spurious": []
+}

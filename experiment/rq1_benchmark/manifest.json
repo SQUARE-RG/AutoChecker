@@ -1,0 +1,566 @@
+{
+  "benchmark_name": "AutoQL RQ1 Generalization Benchmark (Batch 1)",
+  "codeql_version": "2.23.3",
+  "java_queries_pack_version": "1.8.2",
+  "built_at_utc": "2026-12-03T12:44:47Z",
+  "candidate_pool": {
+    "rq1_txt_count": 2,
+    "cve_bak_txt_count": 32,
+    "total_unique_candidates": 34,
+    "selected_cves": 7,
+    "unique_fix_commits": 6,
+    "excluded_cves": 27,
+    "removed_after_code_audit": 3,
+    "selected_suites": 4
+  },
+  "suites": [
+    {
+      "suite_id": "cwe022_zipslip",
+      "cwe": "CWE-022",
+      "title": "Zip Slip / Archive Extraction Path Traversal",
+      "suite_dir": "suites/cwe022_zipslip",
+      "src_dir": "suites/cwe022_zipslip/src",
+      "expected_dir": "suites/cwe022_zipslip/expected",
+      "stubs_dir": null,
+      "ext_dir": null,
+      "ground_truth_path": "suites/cwe022_zipslip/ground_truth.json",
+      "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-022/semmle/tests",
+      "src_files": [
+        "ZipTest.java"
+      ],
+      "stubs": [],
+      "default_threat_models": [],
+      "official_queries": [
+        {
+          "id": "ZipSlip",
+          "role": "primary",
+          "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-022/ZipSlip.ql",
+          "expected_file": "expected/ZipSlip.expected",
+          "threat_models": [],
+          "expected_positive_ids": [
+            "pos_file_output_stream",
+            "pos_random_access_file",
+            "pos_file_writer"
+          ]
+        }
+      ],
+      "counts": {
+        "positive_cases": 3,
+        "official_positive_sites": 3,
+        "negative_cases": 5,
+        "known_official_spurious": 0
+      },
+      "aligned_cves": [
+        "CVE-2022-25842",
+        "CVE-2022-32287"
+      ]
+    },
+    {
+      "suite_id": "cwe078_cmdi",
+      "cwe": "CWE-078",
+      "title": "OS Command Injection via ProcessBuilder / Shell Invocation",
+      "suite_dir": "suites/cwe078_cmdi",
+      "src_dir": "suites/cwe078_cmdi/src",
+      "expected_dir": "suites/cwe078_cmdi/expected",
+      "stubs_dir": null,
+      "ext_dir": "suites/cwe078_cmdi/ext",
+      "ground_truth_path": "suites/cwe078_cmdi/ground_truth.json",
+      "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-078",
+      "src_files": [
+        "Test.java"
+      ],
+      "stubs": [],
+      "default_threat_models": [
+        "local"
+      ],
+      "official_queries": [
+        {
+          "id": "ExecTainted",
+          "role": "primary",
+          "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecTainted.ql",
+          "expected_file": "expected/ExecTainted.expected",
+          "threat_models": [
+            "local"
+          ],
+          "expected_positive_ids": [
+            "pos_shell_single_str",
+            "pos_shell_array",
+            "pos_shell_list",
+            "pos_shell_array_mutated",
+            "pos_nonshell_single_str"
+          ]
+        },
+        {
+          "id": "ExecUnescaped",
+          "role": "secondary",
+          "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecUnescaped.ql",
+          "expected_file": "expected/ExecUnescaped.expected",
+          "threat_models": [],
+          "expected_positive_ids": [
+            "pos_shell_single_str",
+            "pos_nonshell_single_str"
+          ]
+        }
+      ],
+      "counts": {
+        "positive_cases": 5,
+        "official_positive_sites": 5,
+        "negative_cases": 5,
+        "known_official_spurious": 0
+      },
+      "aligned_cves": [
+        "CVE-2020-2261",
+        "CVE-2017-1000487"
+      ]
+    },
+    {
+      "suite_id": "cwe190_info_loss",
+      "cwe": "CWE-190",
+      "title": "Narrowing Assignment / Integer Overflow (long -> int Information Loss)",
+      "suite_dir": "suites/cwe190_info_loss",
+      "src_dir": "suites/cwe190_info_loss/src",
+      "expected_dir": "suites/cwe190_info_loss/expected",
+      "stubs_dir": "suites/cwe190_info_loss/stubs",
+      "ext_dir": null,
+      "ground_truth_path": "suites/cwe190_info_loss/ground_truth.json",
+      "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-190/semmle/tests",
+      "src_files": [
+        "Test.java"
+      ],
+      "stubs": [
+        "apache-commons-lang3-3.7"
+      ],
+      "default_threat_models": [],
+      "official_queries": [
+        {
+          "id": "InformationLoss",
+          "role": "primary",
+          "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Likely Bugs/Arithmetic/InformationLoss.ql",
+          "expected_file": "expected/InformationLoss.expected",
+          "threat_models": [],
+          "expected_positive_ids": [
+            "pos_loop_int_plus_long",
+            "pos_array_elem_plus_long",
+            "pos_array_call_plus_long"
+          ]
+        }
+      ],
+      "counts": {
+        "positive_cases": 3,
+        "official_positive_sites": 3,
+        "negative_cases": 5,
+        "known_official_spurious": 1
+      },
+      "aligned_cves": [
+        "CVE-2025-52520"
+      ]
+    },
+    {
+      "suite_id": "cwe532_sensitive_log",
+      "cwe": "CWE-532",
+      "title": "Insertion of Sensitive Information (Password / Auth Token) into Log File",
+      "suite_dir": "suites/cwe532_sensitive_log",
+      "src_dir": "suites/cwe532_sensitive_log/src",
+      "expected_dir": "suites/cwe532_sensitive_log/expected",
+      "stubs_dir": "suites/cwe532_sensitive_log/stubs",
+      "ext_dir": null,
+      "ground_truth_path": "suites/cwe532_sensitive_log/ground_truth.json",
+      "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-532",
+      "src_files": [
+        "Test.java",
+        "TokenSequenceParserTest.java"
+      ],
+      "stubs": [
+        "apache-log4j-2.14.1"
+      ],
+      "default_threat_models": [],
+      "official_queries": [
+        {
+          "id": "SensitiveInfoLog",
+          "role": "primary",
+          "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-532/SensitiveInfoLog.ql",
+          "expected_file": "expected/SensitiveLogInfo.expected",
+          "threat_models": [],
+          "expected_positive_ids": [
+            "pos_log_password",
+            "pos_log_auth_token"
+          ]
+        }
+      ],
+      "counts": {
+        "positive_cases": 2,
+        "official_positive_sites": 2,
+        "negative_cases": 5,
+        "known_official_spurious": 0
+      },
+      "aligned_cves": [
+        "CVE-2025-26795",
+        "CVE-2025-26864"
+      ]
+    }
+  ],
+  "cve_mappings": [
+    {
+      "cve_id": "CVE-2022-25842",
+      "source_list": "cve_bak.txt",
+      "suite_id": "cwe022_zipslip",
+      "official_query_id": "ZipSlip",
+      "alignment_strength": "exact",
+      "target_subgroups": [
+        "zip_slip_io"
+      ],
+      "vuln_location": "one-java-agent-plugin/src/main/java/com/alibaba/oneagent/utils/IOUtils.java::unzip [buggy L106-161]",
+      "mechanism_summary": "ZipFile/ZipEntry.getName() -> new File(newPath, currentEntry) -> FileOutputStream without canonical path prefix check (method deleted in fix).",
+      "project_slug": "alibaba__one-java-agent_CVE-2022-25842_0.0.1",
+      "dataset_cwe": "CWE-022",
+      "target_suite_cwe": "CWE-022",
+      "github_repo": "alibaba/one-java-agent",
+      "github_tag": "0.0.1",
+      "buggy_commit_id": "b911af2bb779917c84a016350700745dc31c642a",
+      "fix_commit_ids": "359603b63fc6c59d8b57e061c171954bab3433bf",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-022/ZipSlip.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-022/semmle/tests",
+      "suite_dir": "suites/cwe022_zipslip",
+      "suite_src_dir": "suites/cwe022_zipslip/src",
+      "suite_ground_truth_path": "suites/cwe022_zipslip/ground_truth.json",
+      "suite_test_files": [
+        "ZipTest.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2022-32287",
+      "source_list": "cve_bak.txt",
+      "suite_id": "cwe022_zipslip",
+      "official_query_id": "ZipSlip",
+      "alignment_strength": "exact",
+      "target_subgroups": [
+        "zip_slip_io"
+      ],
+      "vuln_location": "uimaj-core/src/main/java/org/apache/uima/pear/util/FileUtil.java::extractFilesFromJar [buggy L729-759]",
+      "mechanism_summary": "JarEntry.getName() -> new File(targetDir, jarEntry.getName()) -> FileOutputStream without canonical destination boundary check.",
+      "project_slug": "apache__uima-uimaj_CVE-2022-32287_3.3.0",
+      "dataset_cwe": "CWE-022",
+      "target_suite_cwe": "CWE-022",
+      "github_repo": "apache/uima-uimaj",
+      "github_tag": "3.3.0",
+      "buggy_commit_id": "f1f557a415ae38e383bf050587a510211515c21d",
+      "fix_commit_ids": "9c99e071be79bdb6bbd1bcd3f20431d76ce5143e",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-022/ZipSlip.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-022/semmle/tests",
+      "suite_dir": "suites/cwe022_zipslip",
+      "suite_src_dir": "suites/cwe022_zipslip/src",
+      "suite_ground_truth_path": "suites/cwe022_zipslip/ground_truth.json",
+      "suite_test_files": [
+        "ZipTest.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2020-2261",
+      "source_list": "RQ1.txt",
+      "suite_id": "cwe078_cmdi",
+      "official_query_id": "ExecTainted",
+      "alignment_strength": "exact",
+      "target_subgroups": [
+        "shell_concat",
+        "shell_array",
+        "shell_list",
+        "nonshell_concat"
+      ],
+      "vuln_location": "src/main/java/io/plugins/perfecto/PerfectoBuildWrapper.java::getTunnelId [buggy L151-194] / setUp [L205-252]",
+      "mechanism_summary": "Jenkins build/credential parameters concatenated into bash -c / cmd.exe /c command executed via Runtime.exec / ProcessBuilder in getTunnelId (deleted & inlined with input regex validation in fix).",
+      "project_slug": "jenkinsci__perfecto-plugin_CVE-2020-2261_1.17",
+      "dataset_cwe": "CWE-078",
+      "target_suite_cwe": "CWE-078",
+      "github_repo": "jenkinsci/perfecto-plugin",
+      "github_tag": "1.17",
+      "buggy_commit_id": "adabcd9da98628e063bb91198e30ff39a34dc921",
+      "fix_commit_ids": "d110afc25aaf9cc828fa47d5d2072ce7e82ae837",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecTainted.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-078",
+      "suite_dir": "suites/cwe078_cmdi",
+      "suite_src_dir": "suites/cwe078_cmdi/src",
+      "suite_ground_truth_path": "suites/cwe078_cmdi/ground_truth.json",
+      "suite_test_files": [
+        "Test.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2017-1000487",
+      "source_list": "RQ1.txt",
+      "suite_id": "cwe078_cmdi",
+      "official_query_id": "ExecTainted",
+      "alignment_strength": "strong",
+      "target_subgroups": [
+        "shell_concat",
+        "shell_array",
+        "shell_list",
+        "nonshell_concat"
+      ],
+      "vuln_location": "src/main/java/org/codehaus/plexus/util/cli/Commandline.java::execute [buggy L618-659] / getShellCommandline / Shell.getRawCommandLine",
+      "mechanism_summary": "Command arguments passed via getShellCommandline() to /bin/sh -c without unconditional quoting and executed via Runtime.getRuntime().exec() (fixed to exec(getCommandline()) + unconditional single-quoting).",
+      "project_slug": "codehaus-plexus__plexus-utils_CVE-2017-1000487_3.0.15",
+      "dataset_cwe": "CWE-078",
+      "target_suite_cwe": "CWE-078",
+      "github_repo": "codehaus-plexus/plexus-utils",
+      "github_tag": "3.0.15",
+      "buggy_commit_id": "3b271b43f9e5021b4232fc2ffdfb4e469c7f8685",
+      "fix_commit_ids": "b38a1b3a4352303e4312b2bb601a0d7ec6e28f41",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecTainted.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-078",
+      "suite_dir": "suites/cwe078_cmdi",
+      "suite_src_dir": "suites/cwe078_cmdi/src",
+      "suite_ground_truth_path": "suites/cwe078_cmdi/ground_truth.json",
+      "suite_test_files": [
+        "Test.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-52520",
+      "source_list": "cve_bak.txt",
+      "suite_id": "cwe190_info_loss",
+      "official_query_id": "InformationLoss",
+      "alignment_strength": "strong",
+      "target_subgroups": [
+        "local_var_narrowing",
+        "array_elem_narrowing"
+      ],
+      "vuln_location": "java/org/apache/catalina/connector/Request.java::parseParts [buggy L2462-2622]",
+      "mechanism_summary": "int postSize = 0 accumulates part sizes via postSize += (int) part.getSize() (explicit long->int narrowing + int addition overflow bypassing maxPostSize); fixed to long postSize + Math.addExact.",
+      "project_slug": "tomcat_CVE-2025-52520_11.0.8",
+      "dataset_cwe": "CWE-190",
+      "target_suite_cwe": "CWE-190",
+      "github_repo": "apache/tomcat",
+      "github_tag": "11.0.8",
+      "buggy_commit_id": "be8f330f83ceddaf3baeed57522e571572b6b99b",
+      "fix_commit_ids": "a51e4bedccfafd35b7cdd0ee3e22267dee9f90db",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Likely Bugs/Arithmetic/InformationLoss.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-190/semmle/tests",
+      "suite_dir": "suites/cwe190_info_loss",
+      "suite_src_dir": "suites/cwe190_info_loss/src",
+      "suite_ground_truth_path": "suites/cwe190_info_loss/ground_truth.json",
+      "suite_test_files": [
+        "Test.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-26795",
+      "source_list": "cve_bak.txt",
+      "suite_id": "cwe532_sensitive_log",
+      "official_query_id": "SensitiveInfoLog",
+      "alignment_strength": "exact",
+      "target_subgroups": [
+        "sensitive_credential_log"
+      ],
+      "vuln_location": "iotdb-client/jdbc/src/main/java/org/apache/iotdb/jdbc/IoTDBDataSourceFactory.java::setProperties [buggy L43-64]",
+      "mechanism_summary": "Logs plaintext JDBC password directly via logger.info('Password set {}', password); removed in fix commit 34fcaff6.",
+      "project_slug": "iotdb_CVE-2025-26795_v1.3.3",
+      "dataset_cwe": "CWE-200",
+      "target_suite_cwe": "CWE-532",
+      "github_repo": "apache/iotdb",
+      "github_tag": "v1.3.3",
+      "buggy_commit_id": "946fcbc2d3b3a773e23fff3ccc9b4d5e3247f9f2",
+      "fix_commit_ids": "34fcaff6b72470d5ad369307dde7fae8897aea7e",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-532/SensitiveInfoLog.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-532",
+      "suite_dir": "suites/cwe532_sensitive_log",
+      "suite_src_dir": "suites/cwe532_sensitive_log/src",
+      "suite_ground_truth_path": "suites/cwe532_sensitive_log/ground_truth.json",
+      "suite_test_files": [
+        "Test.java",
+        "TokenSequenceParserTest.java"
+      ]
+    },
+    {
+      "cve_id": "CVE-2025-26864",
+      "source_list": "cve_bak.txt",
+      "suite_id": "cwe532_sensitive_log",
+      "official_query_id": "SensitiveInfoLog",
+      "alignment_strength": "exact",
+      "target_subgroups": [
+        "sensitive_credential_log"
+      ],
+      "vuln_location": "iotdb-core/node-commons/src/main/java/org/apache/iotdb/commons/auth/authorizer/OpenIdAuthorizer.java::login [buggy L148-183]",
+      "mechanism_summary": "Logs plaintext password via logger.error(..., token, password) and logger.error('Unable to login ... {}', password, e); note fixed version still logs parameter named 'token' as username.",
+      "project_slug": "iotdb_CVE-2025-26864_v1.3.3",
+      "dataset_cwe": "CWE-200",
+      "target_suite_cwe": "CWE-532",
+      "github_repo": "apache/iotdb",
+      "github_tag": "v1.3.3",
+      "buggy_commit_id": "946fcbc2d3b3a773e23fff3ccc9b4d5e3247f9f2",
+      "fix_commit_ids": "34fcaff6b72470d5ad369307dde7fae8897aea7e",
+      "official_query_path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-532/SensitiveInfoLog.ql",
+      "reference_test_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-532",
+      "suite_dir": "suites/cwe532_sensitive_log",
+      "suite_src_dir": "suites/cwe532_sensitive_log/src",
+      "suite_ground_truth_path": "suites/cwe532_sensitive_log/ground_truth.json",
+      "suite_test_files": [
+        "Test.java",
+        "TokenSequenceParserTest.java"
+      ]
+    }
+  ],
+  "excluded_candidates": [
+    {
+      "cve_id": "CVE-2025-27508",
+      "cwe": "CWE-327",
+      "category": "removed_after_code_audit",
+      "reason": "Fix diff in emissary ChecksumCalculator.java ONLY changes visibility from public to package-private; this('SHA-1', true) and MessageDigest.getInstance(alg) remain unchanged in fixed version, so any generalized CWE-327 weak-hash query still fires on fixed (and restricting to isPublic() breaks recall on official package-private WeakHashing.java/Test.java)."
+    },
+    {
+      "cve_id": "CVE-2023-51441",
+      "cwe": "CWE-918",
+      "category": "removed_after_code_audit",
+      "reason": "Real mechanism in axis1 ServiceFactory.getService is JNDI Injection (InitialContext.lookup(name), CWE-074) rather than HTTP SSRF (CWE-918); moreover, the fix only appends two blacklist strings ('IIOP', 'CORBANAME') to an existing scheme-check if-condition, so a general JNDI query cannot naturally disappear on fixed without hardcoding those two strings."
+    },
+    {
+      "cve_id": "CVE-2024-48944",
+      "cwe": "CWE-918",
+      "category": "removed_after_code_audit",
+      "reason": "Although Kylin has a real @RequestParam(host) -> NBasicController.decodeHost -> RestTemplate.exchange/execute SSRF chain, the fix commit (4e6a5acd) only adds EncryptUtil.decrypt inside decodeHost while keeping 'if (host.startsWith(\"http://\")) return host;' and 'catch (Exception) { return host; }' bypass branches, causing general SSRF queries (including official RequestForgery.ql) to remain still_present on fixed."
+    },
+    {
+      "cve_id": "CVE-2022-1274",
+      "cwe": "CWE-079",
+      "category": "mechanism_mismatch",
+      "reason": "Keycloak email HTML/FreeMarker template parameter injection; does not match CodeQL Servlet/Spring HTTP-response XSS tests."
+    },
+    {
+      "cve_id": "CVE-2021-30181",
+      "cwe": "CWE-094",
+      "category": "mechanism_mismatch",
+      "reason": "Dubbo javax.script.ScriptEngine.eval() RCE; official CodeQL CWE-094 tests cover Groovy/JEXL/MVEL/SpEL/OGNL, not ScriptEngine."
+    },
+    {
+      "cve_id": "CVE-2023-34468",
+      "cwe": "CWE-094",
+      "category": "mechanism_mismatch",
+      "reason": "NiFi H2 JDBC URL driver-parameter RCE; no matching official CodeQL CWE-094 test suite."
+    },
+    {
+      "cve_id": "CVE-2025-30067",
+      "cwe": "CWE-094",
+      "category": "mechanism_mismatch",
+      "reason": "Kylin JDBC/Spark config property injection; no matching official CodeQL CWE-094 test suite."
+    },
+    {
+      "cve_id": "CVE-2025-30177",
+      "cwe": "CWE-164",
+      "category": "no_official_suite",
+      "reason": "Apache Camel Undertow HTTP header filter strategy bypass (framework business logic)."
+    },
+    {
+      "cve_id": "CVE-2025-24399",
+      "cwe": "CWE-178",
+      "category": "no_official_suite",
+      "reason": "Jenkins OIC plugin case-sensitivity username comparison flaw."
+    },
+    {
+      "cve_id": "CVE-2025-22227",
+      "cwe": "CWE-200",
+      "category": "no_official_suite",
+      "reason": "Reactor Netty redirect header forwarding (Authorization leak across redirects); no official CodeQL test suite."
+    },
+    {
+      "cve_id": "CVE-2025-53003",
+      "cwe": "CWE-200",
+      "category": "no_official_suite",
+      "reason": "Jans OpenIdAuthorizationService scope/authorization check logic flaw."
+    },
+    {
+      "cve_id": "CVE-2025-54380",
+      "cwe": "CWE-200",
+      "category": "no_official_suite",
+      "reason": "Opencast organization/ingest account metadata exposure logic flaw."
+    },
+    {
+      "cve_id": "CVE-2014-3576",
+      "cwe": "CWE-264",
+      "category": "no_official_suite",
+      "reason": "ActiveMQ unauthenticated remote ShutdownInfo broker command handling."
+    },
+    {
+      "cve_id": "CVE-2025-23015",
+      "cwe": "CWE-267",
+      "category": "no_official_suite",
+      "reason": "Cassandra AlterRoleStatement role/privilege check logic flaw."
+    },
+    {
+      "cve_id": "CVE-2025-24790",
+      "cwe": "CWE-276",
+      "category": "unverified_diff",
+      "reason": "Snowflake JDBC FileCacheManager POSIX permissions; patch diff not locally verified against CWE-377 TempDirLocalInformationDisclosure."
+    },
+    {
+      "cve_id": "CVE-2025-1391",
+      "cwe": "CWE-284",
+      "category": "no_official_suite",
+      "reason": "Keycloak organization authenticator / OIDC membership mapper authorization flaw."
+    },
+    {
+      "cve_id": "CVE-2025-48734",
+      "cwe": "CWE-284",
+      "category": "no_official_suite",
+      "reason": "Commons BeanUtils PropertyUtilsBean enum declaringClass classloader exposure."
+    },
+    {
+      "cve_id": "CVE-2023-51982",
+      "cwe": "CWE-287",
+      "category": "no_official_suite",
+      "reason": "CrateDB HttpAuthUpstreamHandler X-Real-IP trust / auth bypass."
+    },
+    {
+      "cve_id": "CVE-2025-3910",
+      "cwe": "CWE-287",
+      "category": "no_official_suite",
+      "reason": "Keycloak AuthenticationManager required-actions flow state bypass."
+    },
+    {
+      "cve_id": "CVE-2025-53103",
+      "cwe": "CWE-312",
+      "category": "mechanism_mismatch",
+      "reason": "JUnit XML report writes Git URL credentials; official CWE-312 tests target CleartextStorageCookie / Android SharedPreferences."
+    },
+    {
+      "cve_id": "CVE-2025-7365",
+      "cwe": "CWE-346",
+      "category": "no_official_suite",
+      "reason": "Keycloak IdP account-link verification action-token logic flaw."
+    },
+    {
+      "cve_id": "CVE-2025-24789",
+      "cwe": "CWE-426",
+      "category": "no_official_suite",
+      "reason": "Snowflake JDBC EXTERNALBROWSER untrusted browser binary search path."
+    },
+    {
+      "cve_id": "CVE-2025-27522",
+      "cwe": "CWE-502",
+      "category": "mechanism_mismatch",
+      "reason": "Apache InLong MySQL JDBC URL string-filter bypass; official CodeQL CWE-502 tests ObjectInputStream / XStream / Kryo / YAML deserialization."
+    },
+    {
+      "cve_id": "CVE-2025-27531",
+      "cwe": "CWE-502",
+      "category": "mechanism_mismatch",
+      "reason": "Apache InLong MySQL JDBC URL string-filter bypass (variant of CVE-2025-27522); does not match official CWE-502 tests."
+    },
+    {
+      "cve_id": "CVE-2025-31720",
+      "cwe": "CWE-862",
+      "category": "no_official_suite",
+      "reason": "Jenkins ComputerSet missing permission check."
+    },
+    {
+      "cve_id": "CVE-2025-31721",
+      "cwe": "CWE-862",
+      "category": "no_official_suite",
+      "reason": "Jenkins ComputerSet missing permission check (paired with CVE-2025-31720)."
+    },
+    {
+      "cve_id": "CVE-2025-2240",
+      "cwe": "CWE-1325",
+      "category": "no_official_suite",
+      "reason": "SmallRye Fault Tolerance unbounded metric-tag cardinality OOM."
+    }
+  ]
+}

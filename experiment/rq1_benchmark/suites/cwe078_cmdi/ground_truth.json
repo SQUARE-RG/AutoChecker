@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "suite_id": "cwe078_cmdi",
+  "cwe": "CWE-078",
+  "title": "OS Command Injection via ProcessBuilder / Shell Invocation",
+  "mechanism": "Untrusted input flows into an OS command built via single-string concatenation or passed to a shell interpreter (/bin/bash -c) in ProcessBuilder / Runtime.exec, unlike safe separate-argument invocation or constant commands.",
+  "codeql_version": "2.23.3",
+  "reference_dir": "/root/code_check/reference/codeql/java/ql/test/query-tests/security/CWE-078",
+  "aligned_cves": [
+    "CVE-2020-2261",
+    "CVE-2017-1000487"
+  ],
+  "default_threat_models": [
+    "local"
+  ],
+  "src_files": [
+    "Test.java"
+  ],
+  "stubs": [],
+  "official_queries": [
+    {
+      "id": "ExecTainted",
+      "role": "primary",
+      "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecTainted.ql",
+      "expected_file": "expected/ExecTainted.expected",
+      "threat_models": [
+        "local"
+      ],
+      "expected_positive_ids": [
+        "pos_shell_single_str",
+        "pos_shell_array",
+        "pos_shell_list",
+        "pos_shell_array_mutated",
+        "pos_nonshell_single_str"
+      ]
+    },
+    {
+      "id": "ExecUnescaped",
+      "role": "secondary",
+      "path": "/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-queries/1.8.2/Security/CWE/CWE-078/ExecUnescaped.ql",
+      "expected_file": "expected/ExecUnescaped.expected",
+      "threat_models": [],
+      "expected_positive_ids": [
+        "pos_shell_single_str",
+        "pos_nonshell_single_str"
+      ]
+    }
+  ],
+  "counts": {
+    "positive_cases": 5,
+    "official_positive_sites": 5,
+    "negative_cases": 5,
+    "known_official_spurious": 0
+  },
+  "expected_positives": [
+    {
+      "id": "pos_shell_single_str",
+      "file": "Test.java",
+      "official_lines": [
+        7
+      ],
+      "accept_lines": [
+        7,
+        8
+      ],
+      "subgroup": "shell_concat",
+      "desc": "shellCommand: ProcessBuilder('/bin/bash -c echo ' + arg)"
+    },
+    {
+      "id": "pos_shell_array",
+      "file": "Test.java",
+      "official_lines": [
+        10
+      ],
+      "accept_lines": [
+        10,
+        11
+      ],
+      "subgroup": "shell_array",
+      "desc": "shellCommand: ProcessBuilder(new String[]{'/bin/bash', '-c', 'echo ' + arg})"
+    },
+    {
+      "id": "pos_shell_list",
+      "file": "Test.java",
+      "official_lines": [
+        18
+      ],
+      "accept_lines": [
+        18,
+        19
+      ],
+      "subgroup": "shell_list",
+      "desc": "shellCommand: ProcessBuilder(List) containing '/bin/bash', '-c', 'echo ' + arg"
+    },
+    {
+      "id": "pos_shell_array_mutated",
+      "file": "Test.java",
+      "official_lines": [
+        24
+      ],
+      "accept_lines": [
+        24,
+        25
+      ],
+      "subgroup": "shell_array",
+      "desc": "shellCommand: ProcessBuilder(cmd1) with cmd1[1] = 'echo ' + arg"
+    },
+    {
+      "id": "pos_nonshell_single_str",
+      "file": "Test.java",
+      "official_lines": [
+        29
+      ],
+      "accept_lines": [
+        29,
+        30
+      ],
+      "subgroup": "nonshell_concat",
+      "desc": "nonShellCommand: ProcessBuilder('./customTool ' + arg)"
+    }
+  ],
+  "expected_negatives": [
+    {
+      "id": "neg_nonshell_array_arg",
+      "file": "Test.java",
+      "lines": [
+        32,
+        33
+      ],
+      "subgroup": "safe_arg_separation",
+      "desc": "nonShellCommand: ProcessBuilder(new String[]{'./customTool', arg})"
+    },
+    {
+      "id": "neg_nonshell_list_arg",
+      "file": "Test.java",
+      "lines": [
+        39,
+        40
+      ],
+      "subgroup": "safe_arg_separation",
+      "desc": "nonShellCommand: ProcessBuilder(List) with separate './customTool', arg"
+    },
+    {
+      "id": "neg_nonshell_array_mutated_arg",
+      "file": "Test.java",
+      "lines": [
+        45,
+        46
+      ],
+      "subgroup": "safe_arg_separation",
+      "desc": "nonShellCommand: ProcessBuilder(cmd1) with separate arg element"
+    },
+    {
+      "id": "neg_const_ls",
+      "file": "Test.java",
+      "lines": [
+        50,
+        51
+      ],
+      "subgroup": "constant_command",
+      "desc": "relativeCommand: ProcessBuilder('ls')"
+    },
+    {
+      "id": "neg_const_bin_ls",
+      "file": "Test.java",
+      "lines": [
+        53,
+        54
+      ],
+      "subgroup": "constant_command",
+      "desc": "relativeCommand: ProcessBuilder('/bin/ls')"
+    }
+  ],
+  "known_official_spurious": []
+}

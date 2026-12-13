@@ -78,6 +78,32 @@ def method_key(row):
     return (row['file'], row['class_name'], row['signature'])
 
 
+def _match_methods(methods, file_path, class_name, method_name):
+    """Match methods by (file, class, method), falling back to top_level_class for nested types."""
+    exact = [m for m in methods if m['file'] == file_path and
+             m['class_name'] == class_name and m['method'] == method_name]
+    if exact:
+        return exact
+    return [m for m in methods if m['file'] == file_path and
+            m.get('top_level_class') == class_name and m['method'] == method_name]
+
+
+def _target_deleted_in_patch(target, deleted_lines):
+    """Check whether a missing target method was deleted in the fix diff.
+
+    Accepts either 100% line deletion or declaration-line deletion with at least
+    half the body lines deleted (git Myers diff can align isolated '}' / '} else {'
+    lines of a deleted method with adjacent newly inserted blocks).
+    """
+    lines = set(range(target['start_line'], target['end_line'] + 1))
+    if not lines:
+        return False
+    return lines <= deleted_lines or (
+        target['start_line'] in deleted_lines
+        and len(lines & deleted_lines) * 2 >= len(lines)
+    )
+
+
 class Evaluator:
     def __init__(self, task, buggy_methods, fixed_methods):
         self.task = task
@@ -93,31 +119,54 @@ class Evaluator:
         self.mapping_unknown = False
         self.deleted = []
         if self.granularity == 'function':
+            seen_specs = set()
+            seen_targets = set()
+            seen_fixed = set()
+            seen_deleted = set()
             for row in self.truth:
-                candidates = [m for m in buggy_methods if m['file'] == row['file'] and
-                    m['class_name'] == row['class'] and m['method'] == row['method']]
-                # Curated boundaries identify the overload, not the alert location.
-                if row.get('method_start'):
-                    candidates = [m for m in candidates if m['start_line'] == int(row['method_start'])]
-                if len(candidates) != 1:
-                    raise ValueError('Ground truth cannot be resolved to a unique extracted function')
-                target = candidates[0]
-                self.targets.append(target)
-                exact = [m for m in fixed_methods if method_key(m) == method_key(target)]
-                if exact:
-                    self.fixed_targets.extend(exact)
+                spec = (row['file'], row['class'], row['method'])
+                if spec in seen_specs:
+                    continue
+                seen_specs.add(spec)
+                # Match purely by (file, class, method), ignoring fragile method_start lines
+                # and including all same-name overloads on both buggy and fixed sides.
+                candidates = _match_methods(buggy_methods, row['file'], row['class'], row['method'])
+                if not candidates:
+                    raise ValueError(
+                        f'Ground truth cannot be resolved to an extracted function: '
+                        f'{row["file"]}:{row["class"]}.{row["method"]}'
+                    )
+                for target in candidates:
+                    tkey = method_key(target)
+                    if tkey not in seen_targets:
+                        seen_targets.add(tkey)
+                        self.targets.append(target)
+                fixed_matches = _match_methods(fixed_methods, row['file'], row['class'], row['method'])
+                if fixed_matches:
+                    for fm in fixed_matches:
+                        fkey = method_key(fm)
+                        if fkey not in seen_fixed:
+                            seen_fixed.add(fkey)
+                            self.fixed_targets.append(fm)
                 else:
                     # Conservatively reject possible moves; verify actual removal in Git patch.
-                    similar = [m for m in fixed_methods if m['method'] == target['method']]
+                    similar = [m for m in fixed_methods if m['method'] == row['method']]
                     from autoql.task_loader import git
                     patch = git(Path(task.repo_path), 'diff', '--unified=0', task.buggy_commit,
-                                task.fix_commit, '--', target['file'])
+                                task.fix_commit, '--', row['file'])
                     deleted_lines = set()
                     for start, length in re.findall(r'^@@ -(\d+)(?:,(\d+))? \+[^\n]+@@', patch, re.M):
                         a, n = int(start), int(length or 1)
                         deleted_lines.update(range(a, a + n))
-                    if not similar and set(range(target['start_line'], target['end_line'] + 1)) <= deleted_lines:
-                        self.deleted.append(target)
+                    if not similar and all(
+                        _target_deleted_in_patch(t, deleted_lines)
+                        for t in candidates
+                    ):
+                        for target in candidates:
+                            dkey = method_key(target)
+                            if dkey not in seen_deleted:
+                                seen_deleted.add(dkey)
+                                self.deleted.append(target)
                     else:
                         self.mapping_unknown = True
 
