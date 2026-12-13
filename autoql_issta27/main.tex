@@ -1,0 +1,41 @@
+\documentclass[acmsmall,screen,review,anonymous]{acmart}
+
+\setcopyright{none}
+\copyrightyear{}
+\acmDOI{}
+\acmISBN{}
+\acmConference[ISSTA 2027]{ACM SIGSOFT International Symposium on Software Testing and Analysis}{September 7--10, 2027}{Singapore}
+\settopmatter{printacmref=false,printfolios=true}
+\graphicspath{{figures/}}
+
+\newcommand{\systemname}{AutoQL}
+
+\begin{document}
+
+\title{Beyond the Patch: Variant-Guided Synthesis of Vulnerability Detection Rules from CVEs}
+\author{Anonymous Author(s)}
+
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+% Add ACM CCS concepts and keywords when the paper's scope is settled.
+
+\maketitle
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/approach}
+\input{sections/experimental_design}
+\input{sections/results}
+\input{sections/threats_to_validity}
+\input{sections/related_work}
+\input{sections/conclusion}
+
+% \appendix
+% \input{sections/appendix}
+
+\input{sections/data_availability}
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

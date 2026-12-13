@@ -179,6 +179,8 @@ class VariantGenerationGate:
 
             passed_variants = int(eval_res.get('passed_variants', 0))
             total_applicable = int(eval_res.get('total_applicable_variants', 0))
+            passed_tn_variants = int(eval_res.get('passed_tn_variants', 0))
+            total_tn_variants = int(eval_res.get('total_tn_variants', 0))
             all_passed = bool(
                 eval_res.get('all_variants_passed')
                 if 'all_variants_passed' in eval_res
@@ -198,6 +200,8 @@ class VariantGenerationGate:
                 'reused_locked_variants': reused_suite,
                 'passed_variants': passed_variants,
                 'total_applicable_variants': total_applicable,
+                'passed_tn_variants': passed_tn_variants,
+                'total_tn_variants': total_tn_variants,
                 'all_variants_passed': all_passed,
                 'details': eval_res,
             }
@@ -214,6 +218,8 @@ class VariantGenerationGate:
                 'variant_suite_lock': suite_lock,
                 'passed_variants': passed_variants,
                 'total_applicable_variants': total_applicable,
+                'passed_tn_variants': passed_tn_variants,
+                'total_tn_variants': total_tn_variants,
                 'all_variants_passed': all_passed,
                 'request_semantic_repair': request_repair,
                 'repair_feedback': feedback,
@@ -430,6 +436,8 @@ class VariantGenerationGate:
                     'regen_count': 0,
                     'passed_variants': v_out['passed_variants'],
                     'total_applicable_variants': v_out['total_applicable_variants'],
+                    'passed_tn_variants': v_out.get('passed_tn_variants', 0),
+                    'total_tn_variants': v_out.get('total_tn_variants', 0),
                     'all_variants_passed': v_out['all_variants_passed'],
                     'request_semantic_repair': v_out['request_semantic_repair'],
                     'repair_feedback': v_out['repair_feedback'],
@@ -668,6 +676,8 @@ class VariantGenerationGate:
                 'route_verdict': last_route_verdict,
                 'passed_variants': v_out['passed_variants'],
                 'total_applicable_variants': v_out['total_applicable_variants'],
+                'passed_tn_variants': v_out.get('passed_tn_variants', 0),
+                'total_tn_variants': v_out.get('total_tn_variants', 0),
                 'all_variants_passed': v_out['all_variants_passed'],
                 'request_semantic_repair': v_out['request_semantic_repair'],
                 'repair_feedback': v_out['repair_feedback'],

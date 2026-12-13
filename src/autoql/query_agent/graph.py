@@ -17,13 +17,36 @@ from .state import QueryState
 from .tools import EvidenceAstContext
 
 
-def _query_rank(entry: dict[str, Any] | None) -> tuple[int, int]:
-    """Monotonic ranking key: (anchor_aligned, passed_applicable_variants)."""
+def _orig_non_target_alert_count(evaluation: dict[str, Any] | None) -> int:
+    """Count non-target alerts across original (buggy, fixed) evaluations (0 if unavailable)."""
+    if not isinstance(evaluation, dict):
+        return 0
+    gran = evaluation.get('evaluation_granularity', 'function')
+    hit_key = 'function_hit' if gran == 'function' else 'file_hit'
+    total_nt = 0
+    for side in ('buggy', 'fixed'):
+        s = evaluation.get(side)
+        if not isinstance(s, dict):
+            continue
+        num_res = int(s.get('num_results', 0) or 0)
+        target_ids = {
+            tuple(h['result_id'])
+            for h in (s.get('hits') or [])
+            if isinstance(h, dict) and h.get('basis') != 'primary_auxiliary' and h.get(hit_key) and h.get('result_id') is not None
+        }
+        total_nt += max(0, num_res - len(target_ids))
+    return total_nt
+
+
+def _query_rank(entry: dict[str, Any] | None) -> tuple[int, int, int, int]:
+    """Monotonic ranking key: (anchor_aligned, passed_variants, passed_tn_variants, -orig_non_target_alerts)."""
     if not entry:
-        return (-1, -1)
+        return (-1, -1, -1, -10**9)
     return (
         1 if entry.get('anchor_aligned') else 0,
         int(entry.get('passed_variants', 0)),
+        int(entry.get('passed_tn_variants', 0)),
+        -int(entry.get('orig_non_target_alerts', 0)),
     )
 
 
@@ -36,6 +59,9 @@ def _make_best_snapshot(
     anchor_aligned: bool,
     passed_variants: int,
     total_applicable_variants: int,
+    passed_tn_variants: int = 0,
+    total_tn_variants: int = 0,
+    orig_non_target_alerts: int = 0,
     dimension_verdicts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
@@ -46,6 +72,9 @@ def _make_best_snapshot(
         'anchor_aligned': anchor_aligned,
         'passed_variants': passed_variants,
         'total_applicable_variants': total_applicable_variants,
+        'passed_tn_variants': passed_tn_variants,
+        'total_tn_variants': total_tn_variants,
+        'orig_non_target_alerts': orig_non_target_alerts,
         'dimension_verdicts': dimension_verdicts or {},
     }
 
@@ -59,6 +88,9 @@ def _best_public_summary(best: dict[str, Any] | None) -> dict[str, Any] | None:
         'anchor_aligned': best.get('anchor_aligned'),
         'passed_variants': best.get('passed_variants'),
         'total_applicable_variants': best.get('total_applicable_variants'),
+        'passed_tn_variants': best.get('passed_tn_variants', 0),
+        'total_tn_variants': best.get('total_tn_variants', 0),
+        'orig_non_target_alerts': best.get('orig_non_target_alerts', 0),
     }
 
 
@@ -295,16 +327,58 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             updates: dict[str, Any] = {'evaluation': result}
 
             # Backup the very first query that passes the original repo (baseline ablation copy)
+            orig_nt = _orig_non_target_alert_count(result)
             target_only_path = state.get('target_only_verified_path')
             if not target_only_path:
                 t_path = output / 'target_only_verified.ql'
                 write_text(t_path, state['query_code'])
                 target_only_path = str(t_path)
                 updates['target_only_verified_path'] = target_only_path
+                updates['baseline_orig_non_target_alerts'] = orig_nt
+                base_nt = orig_nt
+            else:
+                base_nt = int(state.get('baseline_orig_non_target_alerts', orig_nt))
 
             prior_best = state.get('best_query')
             best = prior_best
             stagnant = int(state.get('stagnant_rounds', 0))
+
+            # Anti-Overgeneralization Circuit Breaker: reject runaway non-target alert explosion
+            explosion_limit = max(
+                base_nt * limits.orig_alert_explosion_factor + 20,
+                limits.orig_alert_explosion_floor,
+            )
+            if prior_best is not None and orig_nt > explosion_limit:
+                stagnant += 1
+                updates['best_query'] = best
+                updates['stagnant_rounds'] = stagnant
+                if stagnant >= limits.early_stop_stagnant_rounds:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
+                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                    return _finish_with_best_or_exhausted(
+                        state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
+                explosion_fb = (
+                    f'[Original Repository Alert Explosion Guard] Your revised query still detected the target '
+                    f'vulnerability, but its non-target alerts across the original repository spiked from '
+                    f'{base_nt} to {orig_nt} (exceeding safety limit {explosion_limit}). '
+                    'The query has been restored to your highest-scoring clean candidate. '
+                    'Tighten source/sink/barrier precision so generalization does not cause widespread false positives.'
+                )
+                write_text(
+                    output / 'attempts' / str(candidate) / 'variant_feedback.txt',
+                    explosion_fb,
+                )
+                return {
+                    **updates,
+                    'generation_phase': 'semantic_repair',
+                    'use_best_as_repair_base': True,
+                    'feedback': explosion_fb,
+                    'history': state['history'] + [
+                        f'Candidate {candidate}: rejected by original-repo alert explosion guard ({base_nt} -> {orig_nt}, limit={explosion_limit})'
+                    ],
+                    'route': 'prep',
+                }
 
             if best is None:
                 best = _make_best_snapshot(
@@ -315,6 +389,7 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     anchor_aligned=False,
                     passed_variants=0,
                     total_applicable_variants=0,
+                    orig_non_target_alerts=orig_nt,
                 )
 
             with timing_span('query.seed_align', attempt=candidate):
@@ -346,6 +421,8 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             if gate_outcome.get('anchor_aligned'):
                 passed_v = int(gate_outcome.get('passed_variants', 0))
                 total_v = int(gate_outcome.get('total_applicable_variants', 0))
+                passed_tn = int(gate_outcome.get('passed_tn_variants', 0))
+                total_tn = int(gate_outcome.get('total_tn_variants', 0))
                 all_passed = bool(gate_outcome.get('all_variants_passed', False))
                 aligned_entry = _make_best_snapshot(
                     candidate=candidate,
@@ -355,6 +432,9 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     anchor_aligned=True,
                     passed_variants=passed_v,
                     total_applicable_variants=total_v,
+                    passed_tn_variants=passed_tn,
+                    total_tn_variants=total_tn,
+                    orig_non_target_alerts=orig_nt,
                     dimension_verdicts=(gate_outcome.get('four_dim_evaluation') or {}).get('dimensions'),
                 )
 

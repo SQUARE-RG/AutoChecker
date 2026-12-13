@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from autoql.runtime import Limits
 
 from .alignment_router import AlignmentRouterAgent
+from .mad_index import build_mad_hints_for_seed, load_or_build_mad_index
+from .packed_builder import BatchVariantAgent, PackedVariantDBBuilder, SingleVariantVerifier
 from .schemas import FOUR_DIMENSIONS, NOT_EVALUATED
 from .seed_agent import SeedAgent
 from .seed_extractor import prepare_seed_environment
 from .seed_verifier import SeedBuildVerifier
+from .strategy_planner import StrategyPlanner, VariantCritic
+from .strategy_registry import DEFERRED_V2_STRATEGIES, STRATEGY_REGISTRY
 from .variant_agent import VariantAgent
-from .variant_evaluator import evaluate_query_on_variant_pair
+from .variant_evaluator import evaluate_query_on_packed_suite, evaluate_query_on_variant_pair
 from .variant_gate import VariantGenerationGate
 from .variant_prompts import get_dimension_spec
 from .variant_verifier import VariantBuildVerifier
@@ -48,6 +52,7 @@ def build_full_generalization_gate(
     llm: Any,
     limits: Limits,
     deadline: float,
+    variant_mode: Literal['v1', 'v2'] = 'v1',
     active_dimensions: tuple[str, ...] = DEFAULT_ACTIVE_DIMENSIONS,
     source_workspace_dir: Path | str | None = None,
     seed_buggy_db: Path | str | None = None,
@@ -57,7 +62,7 @@ def build_full_generalization_gate(
     seed_verification_path: Path | str | None = None,
     seed_target_mapping_path: Path | str | None = None,
 ) -> VariantGenerationGate:
-    """Create a VariantGenerationGate wired with lazy SeedAgent, Router, and frozen Dim-1/Dim-2 variants."""
+    """Create a VariantGenerationGate wired with lazy SeedAgent, Router, and V1 (Dim1/2) or V2 (MaD + 13-Strategy Packed) variants."""
     out = Path(output_dir).resolve()
     writable_ws = Path(task.workspace).resolve()
     if source_workspace_dir is not None:
@@ -332,6 +337,178 @@ def build_full_generalization_gate(
             },
         }
 
+    def variant_suite_builder_v2(seed_lock: dict[str, Any]) -> dict[str, Any]:
+        """Build & freeze V2 MaD-guided single-label variants packed into <=2 shared DBs."""
+        seed_env, env_summary = _ensure_env()
+        locked_buggy_src = Path(seed_lock['seed_buggy_src']).resolve()
+        locked_fixed_src = Path(seed_lock['seed_fixed_src']).resolve()
+
+        mapping = seed_lock.get('target_mapping') or {}
+        buggy_matched = (mapping.get('buggy') or {}).get('matched_targets') or []
+        fixed_map = mapping.get('fixed') or {}
+        orig_target_classes = {t['class_name'] for t in buggy_matched if t.get('class_name')}
+        fixed_is_pure_deletion = fixed_map.get('status') == 'target_deleted'
+        vuln_summary = str(spec.get('vulnerability_summary') or '')
+
+        mad_index = load_or_build_mad_index()
+        mad_hints = build_mad_hints_for_seed(
+            seed_buggy_src=locked_buggy_src,
+            seed_env=seed_env,
+            mad_index=mad_index,
+        )
+        planner = StrategyPlanner(
+            llm=llm,
+            output_dir=out,
+            max_active=limits.variant_max_active_strategies,
+        )
+        plan = planner.plan(
+            cve_id=str(getattr(task, 'cve_id', '') or ''),
+            vulnerability_summary=vuln_summary,
+            seed_buggy_src=locked_buggy_src,
+            seed_fixed_src=locked_fixed_src,
+            fixed_is_pure_deletion=fixed_is_pure_deletion,
+            mad_hints=mad_hints,
+            orig_target_classes=orig_target_classes,
+        )
+
+        skipped_records: dict[str, dict[str, Any]] = {}
+        for sid in DEFERRED_V2_STRATEGIES:
+            st = STRATEGY_REGISTRY[sid]
+            skipped_records[sid] = {
+                'strategy_id': sid,
+                'strategy_name': st.name,
+                'category': st.category,
+                'status': 'DEFERRED',
+                'applicable': False,
+                'expected_alert': st.expected_alert,
+                'skip_reason': 'Deferred in V2 Phase 1 (C-category disabled)',
+            }
+
+        buggy_assigned: list[dict[str, Any]] = []
+        fixed_assigned: list[dict[str, Any]] = []
+        for item in plan.items:
+            d = item.model_dump()
+            if not item.applicable:
+                skipped_records[item.strategy_id] = {
+                    'strategy_id': item.strategy_id,
+                    'strategy_name': STRATEGY_REGISTRY[item.strategy_id].name,
+                    'category': STRATEGY_REGISTRY[item.strategy_id].category,
+                    'status': 'SKIPPED',
+                    'applicable': False,
+                    'expected_alert': item.expected_alert,
+                    'skip_reason': item.skip_reason or 'Marked inapplicable by StrategyPlanner',
+                }
+            elif item.base_side == 'fixed':
+                fixed_assigned.append(d)
+            else:
+                buggy_assigned.append(d)
+
+        compiled_units: list[dict[str, Any]] = []
+        for side_label, assigned in (('buggy', buggy_assigned), ('fixed', fixed_assigned)):
+            if not assigned:
+                continue
+            side_ws = out / 'variants' / f'v2_{side_label}_workspace'
+            (side_ws / 'work' / 'variants' / f'from_{side_label}_src').mkdir(parents=True, exist_ok=True)
+            verifier = SingleVariantVerifier(
+                base_side=side_label,
+                output_dir=out,
+                workspace_dir=side_ws,
+                seed_buggy_src=locked_buggy_src,
+                seed_fixed_src=locked_fixed_src,
+                seed_env=seed_env,
+                assigned_items=assigned,
+                orig_target_classes=orig_target_classes,
+                deadline=deadline,
+            )
+            agent = BatchVariantAgent(
+                base_side=side_label,
+                workspace_dir=side_ws,
+                output_dir=out,
+                vulnerability_summary=vuln_summary,
+                seed_buggy_src=locked_buggy_src,
+                seed_fixed_src=locked_fixed_src,
+                assigned_items=assigned,
+                verifier=verifier,
+                llm=llm,
+                limits=limits,
+                seed_env=seed_env,
+                mad_index=mad_index,
+                mad_hints=mad_hints,
+                env_summary=env_summary,
+            )
+            batch_out = agent.run()
+            compiled_units.extend(batch_out.get('verified_units') or [])
+            for sid, reason in (batch_out.get('skipped_units') or {}).items():
+                st = STRATEGY_REGISTRY[sid]
+                skipped_records[sid] = {
+                    'strategy_id': sid,
+                    'strategy_name': st.name,
+                    'category': st.category,
+                    'status': 'SKIPPED',
+                    'applicable': False,
+                    'expected_alert': st.expected_alert,
+                    'skip_reason': reason,
+                }
+
+        # Independent VariantCritic semantic review before packing DBs
+        critic = VariantCritic(llm=llm, output_dir=out)
+        critic_verdicts = critic.review(
+            vulnerability_summary=vuln_summary,
+            seed_buggy_src=locked_buggy_src,
+            seed_fixed_src=locked_fixed_src,
+            compiled_units=compiled_units,
+        )
+        approved_units: list[dict[str, Any]] = []
+        for u in compiled_units:
+            sid = u['strategy_id']
+            ver = critic_verdicts.get(sid) or {'verdict': 'KEEP', 'rationale': ''}
+            if ver.get('verdict') == 'DROP':
+                skipped_records[sid] = {
+                    'strategy_id': sid,
+                    'strategy_name': u['strategy_name'],
+                    'category': u['category'],
+                    'status': 'DROPPED_BY_CRITIC',
+                    'applicable': False,
+                    'expected_alert': u['expected_alert'],
+                    'skip_reason': f"Dropped by VariantCritic: {ver.get('rationale', '')}",
+                }
+            else:
+                approved_units.append(u)
+
+        packer = PackedVariantDBBuilder(
+            output_dir=out,
+            codeql=codeql,
+            seed_env=seed_env,
+            deadline=deadline,
+        )
+        packed_lock = packer.build(
+            approved_units=approved_units,
+            skipped_records=skipped_records,
+        )
+        return {
+            'variant_mode': 'v2',
+            'plan': plan.model_dump(),
+            'critic_verdicts': critic_verdicts,
+            **packed_lock,
+        }
+
+    def variant_suite_evaluator_v2(
+        *,
+        candidate: int,
+        query_path: str,
+        query_code: str,
+        suite_lock: dict[str, Any],
+        seed_lock: dict[str, Any],
+    ) -> dict[str, Any]:
+        return evaluate_query_on_packed_suite(
+            codeql=codeql,
+            query_path=query_path,
+            suite_lock=suite_lock,
+            output_dir=out,
+            attempt_label=candidate,
+        )
+
+    use_v2 = (variant_mode == 'v2')
     return VariantGenerationGate(
         output_dir=out,
         codeql=codeql,
@@ -347,8 +524,8 @@ def build_full_generalization_gate(
         seed_builder=seed_builder,
         seed_regenerator=seed_regenerator,
         alignment_router=alignment_router_cb,
-        variant_suite_builder=variant_suite_builder,
-        variant_suite_evaluator=variant_suite_evaluator,
+        variant_suite_builder=variant_suite_builder_v2 if use_v2 else variant_suite_builder,
+        variant_suite_evaluator=variant_suite_evaluator_v2 if use_v2 else variant_suite_evaluator,
     )
 
 

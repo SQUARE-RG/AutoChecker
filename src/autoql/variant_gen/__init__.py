@@ -11,7 +11,43 @@ from .historical_runner import (
     discover_historical_run_dirs,
     render_historical_markdown_report,
 )
+from .mad_index import (
+    build_mad_hints_for_seed,
+    build_mad_index,
+    extract_java_api_references,
+    find_compatible_mad_candidates,
+    load_or_build_mad_index,
+    lookup_mad_kind,
+)
 from .orchestrator import DEFAULT_ACTIVE_DIMENSIONS, build_full_generalization_gate
+from .packed_builder import (
+    BatchVariantAgent,
+    BatchVariantPolicy,
+    BatchVariantSubmission,
+    BatchVariantWorkspaceBackend,
+    PackedVariantDBBuilder,
+    SingleVariantUnitSpec,
+    SingleVariantVerifier,
+)
+from .strategy_planner import (
+    CriticReviewResult,
+    CriticUnitVerdict,
+    PlannedVariantItem,
+    StrategyPlanner,
+    VariantCritic,
+    VariantPlan,
+    build_fallback_variant_plan,
+)
+from .strategy_registry import (
+    ACTIVE_V2_STRATEGIES,
+    ALL_V2_STRATEGIES,
+    DEFERRED_V2_STRATEGIES,
+    SAFE_VS_FLAWED_PATTERN_CHEATSHEET,
+    STRATEGY_REGISTRY,
+    enforce_eight_slot_policy,
+    get_strategy_spec,
+    is_neutral_variant_class_name,
+)
 from .schemas import (
     FOUR_DIMENSIONS,
     NOT_EVALUATED,
@@ -46,6 +82,7 @@ from .variant_evaluator import (
     classify_dim1_pair,
     classify_variant_pair,
     evaluate_query_on_dim1_pair,
+    evaluate_query_on_packed_suite,
     evaluate_query_on_variant_pair,
 )
 from .variant_gate import VariantGenerationGate
@@ -69,8 +106,37 @@ from .variant_verifier import (
 )
 
 __all__ = [
+    'ACTIVE_V2_STRATEGIES',
+    'ALL_V2_STRATEGIES',
+    'BatchVariantAgent',
+    'BatchVariantPolicy',
+    'BatchVariantSubmission',
+    'BatchVariantWorkspaceBackend',
+    'CriticReviewResult',
+    'CriticUnitVerdict',
+    'DEFERRED_V2_STRATEGIES',
     'FOUR_DIMENSIONS',
     'NOT_EVALUATED',
+    'PackedVariantDBBuilder',
+    'PlannedVariantItem',
+    'SAFE_VS_FLAWED_PATTERN_CHEATSHEET',
+    'STRATEGY_REGISTRY',
+    'SingleVariantUnitSpec',
+    'SingleVariantVerifier',
+    'StrategyPlanner',
+    'VariantCritic',
+    'VariantPlan',
+    'build_fallback_variant_plan',
+    'build_mad_hints_for_seed',
+    'build_mad_index',
+    'enforce_eight_slot_policy',
+    'evaluate_query_on_packed_suite',
+    'extract_java_api_references',
+    'find_compatible_mad_candidates',
+    'get_strategy_spec',
+    'is_neutral_variant_class_name',
+    'load_or_build_mad_index',
+    'lookup_mad_kind',
     'STATUS_ANCHOR_ALIGNED',
     'STATUS_ANCHOR_UNALIGNED_UNDETERMINED',
     'STATUS_ORIGINAL_NOT_VERIFIED',

@@ -37,6 +37,12 @@ def extract_needs_evidence(text):
         raise ValueError('Invalid needs_evidence response: ' + str(exc)) from exc
 
 
+_FORBIDDEN_OFFICIAL_QUERY_IMPORT_RE = re.compile(
+    r'^\s*(?:private\s+)?import\s+semmle\.code\.java\.security\.[A-Za-z0-9_]+Query\b',
+    re.MULTILINE,
+)
+
+
 def extract_query(text):
     # The label is preferred, but a single typed fenced block is equally
     # unambiguous. Normalize only the envelope; never repair generated QL here.
@@ -57,4 +63,11 @@ def extract_query(text):
     query = matches[0].strip() + '\n'
     if not re.search(r'@kind\s+(?:path-problem|problem)\b', query) or 'select' not in query:
         raise ValueError('Missing query metadata or select')
+    if _FORBIDDEN_OFFICIAL_QUERY_IMPORT_RE.search(query):
+        raise ValueError(
+            'Direct import of pre-built official `*Query` modules '
+            '(`semmle.code.java.security.*Query`) is forbidden. Model the '
+            'vulnerability detection logic directly using standard CodeQL '
+            'building blocks.'
+        )
     return query

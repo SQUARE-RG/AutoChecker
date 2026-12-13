@@ -40,6 +40,11 @@ class Limits:
     router_max_model_calls: int = 6
     variant_max_model_calls: int = 20
     variant_max_tool_calls: int = 40
+    variant_max_active_strategies: int = 8
+    variant_v2_batch_max_model_calls: int = 24
+    variant_v2_batch_max_tool_calls: int = 48
+    orig_alert_explosion_factor: int = 5
+    orig_alert_explosion_floor: int = 50
     llm_transport_retries: int = 2
     llm_request_timeout_seconds: int = 600
     llm_connect_timeout_seconds: int = 30

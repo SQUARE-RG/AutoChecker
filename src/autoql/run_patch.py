@@ -90,10 +90,12 @@ def main():
     parser.add_argument('--enable-seed-gate', action='store_true',
                         help='Enable existing-seed dual-DB alignment gate even if seed paths are absent (records missing items)')
     parser.add_argument('--enable-generalization', action='store_true',
-                        help='Enable full closed-loop generalization verification (lazy SeedAgent + Router + frozen VariantAgent Dim1/Dim2 + 3 stop points)')
+                        help='Enable full closed-loop generalization verification (lazy SeedAgent + Router + frozen VariantAgent + 3 stop points)')
+    parser.add_argument('--variant-mode', choices=('v1', 'v2'), default='v1',
+                        help='Variant generalization engine: v1 (Dim1/Dim2 paired) or v2 (MaD-guided 13-strategy packed dual DB)')
     parser.add_argument('--variant-dimensions', nargs='+',
                         default=['dim1_context_syntax', 'dim2_interproc_dependency'],
-                        help='Active variant dimensions when --enable-generalization is set')
+                        help='Active variant dimensions when --enable-generalization is set with --variant-mode v1')
     args = parser.parse_args()
     if args.preflight_only and args.run_mode != 'full':
         parser.error('--preflight-only belongs to full mode and is unavailable in analysis mode')
@@ -311,6 +313,7 @@ def main():
                         llm=llm,
                         limits=limits,
                         deadline=deadline,
+                        variant_mode=args.variant_mode,
                         active_dimensions=tuple(args.variant_dimensions),
                         seed_buggy_db=args.seed_buggy_db,
                         seed_fixed_db=args.seed_fixed_db,
@@ -394,6 +397,7 @@ def main():
                             llm=llm,
                             limits=limits,
                             deadline=deadline,
+                            variant_mode=args.variant_mode,
                             active_dimensions=tuple(args.variant_dimensions),
                             seed_buggy_db=args.seed_buggy_db,
                             seed_fixed_db=args.seed_fixed_db,

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 from typing import Any
 import zipfile
 
@@ -91,33 +92,118 @@ def _package_exists_in_roots(pkg_name: str, class_roots: list[Path]) -> str | No
     return None
 
 
-def _index_jar_classes(jar_paths: list[Path]) -> dict[str, list[str]]:
+def parse_jdk_major_version(jdk_spec: str | int | None) -> int | None:
+    """Parse a Java major version (e.g. 8, '1.8', '17.0.10-tem') into an integer major version."""
+    if jdk_spec is None:
+        return None
+    if isinstance(jdk_spec, int):
+        return jdk_spec if jdk_spec > 0 else None
+    text = str(jdk_spec).strip()
+    if not text or text.lower() == 'default':
+        return None
+    m = re.match(r'^1\.(\d+)', text)
+    if m:
+        return int(m.group(1))
+    m = re.match(r'^(\d+)', text)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def jdk_to_bytecode_major(jdk_spec: str | int | None) -> int | None:
+    """Convert Java major version (e.g. 8, 11, 17, 21) to classfile major version (52, 55, 61, 65)."""
+    major = parse_jdk_major_version(jdk_spec)
+    if major is None:
+        return None
+    return major + 44
+
+
+def _probe_jar_bytecode_major(zf: zipfile.ZipFile, *, max_samples: int = 16) -> int | None:
+    """Read classfile major version (bytes 6..7) from up to `max_samples` .class entries in a jar."""
+    max_major: int | None = None
+    sampled = 0
+    for name in zf.namelist():
+        if (
+            not name.endswith('.class')
+            or name.endswith('module-info.class')
+            or name.endswith('package-info.class')
+            or name.startswith('META-INF/versions/')
+        ):
+            continue
+        try:
+            with zf.open(name, 'r') as fh:
+                header = fh.read(8)
+            if len(header) == 8 and header[:4] == b'\xca\xfe\xba\xbe':
+                _, major = struct.unpack('>HH', header[4:8])
+                if max_major is None or major > max_major:
+                    max_major = major
+                sampled += 1
+                if sampled >= max_samples:
+                    break
+        except (OSError, zipfile.BadZipFile, RuntimeError):
+            continue
+    return max_major
+
+
+def _index_jar_classes_with_majors(jar_paths: list[Path]) -> tuple[dict[str, list[str]], dict[str, int]]:
     index: dict[str, list[str]] = {}
+    jar_majors: dict[str, int] = {}
     for jar in jar_paths:
+        jar_str = str(jar)
         try:
             with zipfile.ZipFile(jar, 'r') as zf:
+                major = _probe_jar_bytecode_major(zf)
+                if major is not None:
+                    jar_majors[jar_str] = major
                 for name in zf.namelist():
                     if not name.endswith('.class') or name.endswith('module-info.class') or name.endswith('package-info.class'):
                         continue
                     qname = name[:-6].replace('/', '.')
-                    index.setdefault(qname, []).append(str(jar))
+                    index.setdefault(qname, []).append(jar_str)
                     if '$' in qname:
                         outer = qname.split('$', 1)[0]
-                        if str(jar) not in index.get(outer, []):
-                            index.setdefault(outer, []).append(str(jar))
+                        if jar_str not in index.get(outer, []):
+                            index.setdefault(outer, []).append(jar_str)
         except (OSError, zipfile.BadZipFile):
             continue
+    return index, jar_majors
+
+
+def _index_jar_classes(jar_paths: list[Path]) -> dict[str, list[str]]:
+    index, _ = _index_jar_classes_with_majors(jar_paths)
     return index
 
 
-def load_or_build_jar_index(cache_path: Path = DEFAULT_CACHE_PATH) -> dict[str, list[str]]:
-    """Build or load cached mapping from qualified Java class names to local .jar files."""
+def load_or_build_jar_index_with_versions(
+    cache_path: Path = DEFAULT_CACHE_PATH,
+) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """Build or load cached mapping of qualified class names -> jars and jar -> bytecode major version."""
     if cache_path.is_file():
         try:
             data = json.loads(cache_path.read_text(encoding='utf-8'))
             if isinstance(data, dict) and isinstance(data.get('classes'), dict):
-                return data['classes']
-        except (OSError, json.JSONDecodeError):
+                classes = data['classes']
+                jar_majors = data.get('jar_majors')
+                if isinstance(jar_majors, dict) and jar_majors:
+                    return classes, {str(k): int(v) for k, v in jar_majors.items()}
+                # Upgrade existing v1 cache in-place with bytecode major versions (fast, ~0.5s).
+                unique_jars = sorted({j for js in classes.values() for j in js})
+                upgraded_majors: dict[str, int] = {}
+                for j in unique_jars:
+                    jp = Path(j)
+                    if not jp.is_file():
+                        continue
+                    try:
+                        with zipfile.ZipFile(jp, 'r') as zf:
+                            major = _probe_jar_bytecode_major(zf)
+                        if major is not None:
+                            upgraded_majors[j] = major
+                    except (OSError, zipfile.BadZipFile):
+                        continue
+                data['jar_majors'] = upgraded_majors
+                write_json(cache_path, data)
+                return classes, upgraded_majors
+        except (OSError, json.JSONDecodeError, ValueError):
             pass
 
     scan_roots = [
@@ -135,9 +221,23 @@ def load_or_build_jar_index(cache_path: Path = DEFAULT_CACHE_PATH) -> dict[str, 
                 continue
             jars.append(p)
     jars.sort()
-    classes = _index_jar_classes(jars)
+    classes, jar_majors = _index_jar_classes_with_majors(jars)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(cache_path, {'jar_count': len(jars), 'class_count': len(classes), 'classes': classes})
+    write_json(
+        cache_path,
+        {
+            'jar_count': len(jars),
+            'class_count': len(classes),
+            'jar_majors': jar_majors,
+            'classes': classes,
+        },
+    )
+    return classes, jar_majors
+
+
+def load_or_build_jar_index(cache_path: Path = DEFAULT_CACHE_PATH) -> dict[str, list[str]]:
+    """Build or load cached mapping from qualified Java class names to local .jar files."""
+    classes, _ = load_or_build_jar_index_with_versions(cache_path)
     return classes
 
 
@@ -153,13 +253,35 @@ def _build_package_index(class_index: dict[str, list[str]]) -> dict[str, list[st
     return {pkg: sorted(js) for pkg, js in pkg_map.items()}
 
 
+def filter_compatible_jars(
+    jars: list[str],
+    *,
+    jar_majors: dict[str, int] | None = None,
+    max_bytecode_major: int | None = None,
+) -> list[str]:
+    """Filter jar candidates to those whose bytecode major version is <= max_bytecode_major."""
+    if max_bytecode_major is None or not jar_majors:
+        return list(jars)
+    return [
+        j for j in jars
+        if jar_majors.get(j) is None or int(jar_majors[j]) <= max_bytecode_major
+    ]
+
+
 def _pick_best_jar(
     jars: list[str],
     preferred_tokens: set[str],
     *,
     qname: str | None = None,
-) -> str:
-    """Choose the cleanest, most specific jar providing `qname` (avoiding unrelated fat bundles)."""
+    jar_majors: dict[str, int] | None = None,
+    max_bytecode_major: int | None = None,
+) -> str | None:
+    """Choose the cleanest, JDK-compatible jar providing `qname` (avoiding unrelated fat bundles)."""
+    compat = filter_compatible_jars(
+        jars, jar_majors=jar_majors, max_bytecode_major=max_bytecode_major,
+    )
+    if not compat:
+        return None
     pkg_parts: list[str] = []
     if qname:
         pkg = qname.rsplit('.', 1)[0] if '.' in qname and qname.rsplit('.', 1)[1][:1].isupper() else qname
@@ -202,7 +324,7 @@ def _pick_best_jar(
         shortness = -len(name)
         return (pkg_match, fat_penalty, is_m2, pref, shortness, j)
 
-    return max(jars, key=score)
+    return max(compat, key=score)
 
 
 def extract_source_imports(src_root: Path) -> tuple[list[str], list[str], set[str]]:
@@ -266,6 +388,7 @@ def _assemble_side_classpath(
     external_types: list[str],
     wildcard_packages: list[str] | None = None,
     jar_index: dict[str, list[str]],
+    jar_majors: dict[str, int] | None = None,
     pkg_index: dict[str, list[str]] | None = None,
     jdk_major: str | int | None,
     preferred_tokens: set[str],
@@ -274,6 +397,7 @@ def _assemble_side_classpath(
     precomputed_extra: dict[str, list[str]] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     javac_path, jdk_label = resolve_javac_for_jdk(jdk_major)
+    max_bytecode_major = jdk_to_bytecode_major(jdk_major if jdk_major is not None else jdk_label)
     if precomputed_worktree is not None:
         class_roots, wt_jars, wt_jar_index = precomputed_worktree
     else:
@@ -342,28 +466,36 @@ def _assemble_side_classpath(
                 return True
             if cand in extra_jar_index:
                 matches = extra_jar_index[cand]
-                chosen = _pick_best_jar(matches, preferred_tokens, qname=cand)
-                add_cp(chosen)
-                heuristic_cache_jar.append({
-                    'type': qname,
-                    'jar': chosen,
-                    'version_ambiguous': len(matches) > 1,
-                    'candidate_count': len(matches),
-                    'source_kind': 'extra_build_libs',
-                })
-                return True
+                chosen = _pick_best_jar(
+                    matches, preferred_tokens, qname=cand,
+                    jar_majors=jar_majors, max_bytecode_major=max_bytecode_major,
+                )
+                if chosen is not None:
+                    add_cp(chosen)
+                    heuristic_cache_jar.append({
+                        'type': qname,
+                        'jar': chosen,
+                        'version_ambiguous': len(matches) > 1,
+                        'candidate_count': len(matches),
+                        'source_kind': 'extra_build_libs',
+                    })
+                    return True
             if cand in jar_index:
                 matches = jar_index[cand]
-                chosen = _pick_best_jar(matches, preferred_tokens, qname=cand)
-                add_cp(chosen)
-                heuristic_cache_jar.append({
-                    'type': qname,
-                    'jar': chosen,
-                    'version_ambiguous': len(matches) > 1,
-                    'candidate_count': len(matches),
-                    'source_kind': 'local_cache',
-                })
-                return True
+                chosen = _pick_best_jar(
+                    matches, preferred_tokens, qname=cand,
+                    jar_majors=jar_majors, max_bytecode_major=max_bytecode_major,
+                )
+                if chosen is not None:
+                    add_cp(chosen)
+                    heuristic_cache_jar.append({
+                        'type': qname,
+                        'jar': chosen,
+                        'version_ambiguous': len(matches) > 1,
+                        'candidate_count': len(matches),
+                        'source_kind': 'local_cache',
+                    })
+                    return True
         return False
 
     for qname in sorted(set(external_types)):
@@ -389,15 +521,21 @@ def _assemble_side_classpath(
                         sub_jars.update(js)
                 matches = sorted(sub_jars)
             if matches:
-                chosen = _pick_best_jar(matches, preferred_tokens, qname=pkg)
-                add_cp(chosen)
-                heuristic_cache_jar.append({
-                    'type': pkg + '.*',
-                    'jar': chosen,
-                    'version_ambiguous': len(matches) > 1,
-                    'candidate_count': len(matches),
-                    'source_kind': 'local_cache',
-                })
+                chosen = _pick_best_jar(
+                    matches, preferred_tokens, qname=pkg,
+                    jar_majors=jar_majors, max_bytecode_major=max_bytecode_major,
+                )
+                if chosen is not None:
+                    add_cp(chosen)
+                    heuristic_cache_jar.append({
+                        'type': pkg + '.*',
+                        'jar': chosen,
+                        'version_ambiguous': len(matches) > 1,
+                        'candidate_count': len(matches),
+                        'source_kind': 'local_cache',
+                    })
+                else:
+                    missing_dependency.append(pkg + '.*')
             else:
                 missing_dependency.append(pkg + '.*')
 
@@ -447,7 +585,7 @@ def prepare_seed_environment(
     preferred_tokens.discard('')
     extra_dirs = [Path('/root/tomcat-build-libs')] if 'tomcat' in str(task.repo_path).lower() else []
 
-    jar_index = load_or_build_jar_index(cache_path)
+    jar_index, jar_majors = load_or_build_jar_index_with_versions(cache_path)
     pkg_index = _build_package_index(jar_index)
 
     extra_jars: list[Path] = []
@@ -474,6 +612,7 @@ def prepare_seed_environment(
             worktree=wt,
             external_types=[],
             jar_index=jar_index,
+            jar_majors=jar_majors,
             pkg_index=pkg_index,
             jdk_major=jdk_major,
             preferred_tokens=preferred_tokens,
@@ -502,6 +641,7 @@ def prepare_seed_environment(
         'extra_jar_dirs': extra_dirs,
         'extra_jar_index': extra_jar_index,
         'jar_index': jar_index,
+        'jar_majors': jar_majors,
         'pkg_index': pkg_index,
         'sides': sides_runtime,
         'seed_dependencies': seed_dependencies,
@@ -528,6 +668,7 @@ def resolve_classpath_for_sources(
         external_types=all_types,
         wildcard_packages=all_pkgs,
         jar_index=env['jar_index'],
+        jar_majors=env.get('jar_majors'),
         pkg_index=env['pkg_index'],
         jdk_major=s_rt['jdk_major'],
         preferred_tokens=env['preferred_tokens'],

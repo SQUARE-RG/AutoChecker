@@ -1,0 +1,16 @@
+\section{Introduction}
+\label{sec:introduction}
+% When a vulnerability (CVE) is disclosed and patched in one project, the threat rarely ends with that single fix: variants of the same underlying flaw frequently recur across other codebases under different APIs, syntactic structures, and call chains~\cite{variant-analysis}.
+% To uncover these recurring flaws at scale, security practitioners rely on static analysis frameworks such as CodeQL~\cite{codeql} to encode known vulnerability patterns into executable detection rules.
+% Crucially, the effectiveness of such frameworks stems from their semantic capabilities—particularly interprocedural data-flow analysis—which trace untrusted inputs across methods and classes regardless of surface-level code differences.
+% However, manually crafting generalizable rules is notoriously labor-intensive, requiring deep expertise in vulnerability root causes, diverse library APIs, and complex query languages~\cite{manual-effort}.
+% To bridge this gap, recent work has leveraged Large Language Models (LLMs) and LLM agents to automatically synthesize executable vulnerability detection rules directly from historical CVEs and their patches~\cite{knighter,qlcoder,autochecker}.
+
+
+
+
+Fixing a known vulnerability in one project does not eliminate the risk elsewhere: similar bugs often appear in other codebases using different APIs or code structures~\cite{variant-analysis}.
+To find these related bugs automatically, security engineers write static analysis rules—such as CodeQL queries~\cite{codeql}—to scan other repositories for the same flaw.
+Rather than matching fixed code snippets, CodeQL traces how untrusted data flows across functions, allowing a single rule to catch many variations of a bug.
+However, writing general rules by hand is slow and difficult, requiring expertise in both the vulnerability itself and CodeQL's query language~\cite{manual-effort}.
+To automate this process, recent work uses Large Language Models (LLMs) to synthesize executable detection rules directly from known CVEs and their patches~\cite{knighter,qlcoder,autochecker}.

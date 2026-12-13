@@ -26,6 +26,7 @@ class QueryState(TypedDict, total=False):
     evaluation: dict
     last_compilable_query: str
     best_query: dict | None
+    baseline_orig_non_target_alerts: int
     use_best_as_repair_base: bool
     seed_alignment: dict
     seed_lock: dict
