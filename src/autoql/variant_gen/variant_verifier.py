@@ -153,11 +153,11 @@ def resolve_variant_target(
 ) -> dict[str, Any]:
     """Resolve one declared VariantTarget against compiled DB callables.
 
-    Fallback order mirrors seed alignment:
-    1. exact (file, class_name, signature)
-    2. normalized (file, class_name, normalized_signature)
-    3. (file, class_name, method)
-    4. cross-file (class_name, method)
+    Resolution order aligns with original Evaluator semantics:
+    1. If signature is provided: exact (file, class_name, signature)
+    2. If signature is provided: normalized (file, class_name, normalized_signature)
+    3. (file, class_name, method) — including all same-name overloads in the class
+    4. cross-file (class_name, method) — allowed when all matches belong to one file
     """
     norm_file = _normalize_variant_rel_path(target.file, side, prefix=prefix)
     want_cls = target.class_name.strip()
@@ -173,32 +173,61 @@ def resolve_variant_target(
     if want_sig and file_cands:
         exact = [c for c in file_cands if c['class_name'] == want_cls and c['signature'] == want_sig]
         if len(exact) == 1:
-            return {'status': 'matched', 'match_kind': 'exact_signature', 'callable': exact[0]}
+            return {
+                'status': 'matched',
+                'match_kind': 'exact_signature',
+                'callable': exact[0],
+                'callables': exact,
+            }
         norm_matches = [
             c for c in file_cands
             if c['class_name'] == want_cls and _normalize_signature(c['signature']) == want_norm_sig
         ]
         if len(norm_matches) == 1:
-            return {'status': 'matched', 'match_kind': 'normalized_signature', 'callable': norm_matches[0]}
+            return {
+                'status': 'matched',
+                'match_kind': 'normalized_signature',
+                'callable': norm_matches[0],
+                'callables': norm_matches,
+            }
 
     if file_cands:
         by_name = [c for c in file_cands if c['class_name'] == want_cls and c['method'] == want_method]
         if len(by_name) == 1:
-            return {'status': 'matched', 'match_kind': 'class_and_method', 'callable': by_name[0]}
+            return {
+                'status': 'matched',
+                'match_kind': 'class_and_method',
+                'callable': by_name[0],
+                'callables': by_name,
+            }
         if len(by_name) > 1:
             return {
-                'status': 'ambiguous',
-                'reason': f'Multiple overloads of {want_cls}.{want_method} in {norm_file}; specify signature',
-                'candidates': [c['signature'] for c in by_name],
+                'status': 'matched',
+                'match_kind': 'class_and_method_overloads',
+                'callable': by_name[0],
+                'callables': by_name,
             }
 
     cross_file = [c for c in callables if c['class_name'] == want_cls and c['method'] == want_method]
     if len(cross_file) == 1:
-        return {'status': 'matched', 'match_kind': 'cross_file_class_and_method', 'callable': cross_file[0]}
+        return {
+            'status': 'matched',
+            'match_kind': 'cross_file_class_and_method',
+            'callable': cross_file[0],
+            'callables': cross_file,
+        }
     if len(cross_file) > 1:
+        distinct_files = {c['file'] for c in cross_file}
+        if len(distinct_files) == 1:
+            return {
+                'status': 'matched',
+                'match_kind': 'cross_file_class_and_method_overloads',
+                'callable': cross_file[0],
+                'callables': cross_file,
+            }
         return {
             'status': 'ambiguous',
-            'reason': f'Multiple cross-file matches for {want_cls}.{want_method}; specify file and signature',
+            'reason': f'Multiple cross-file matches for {want_cls}.{want_method}; specify file',
             'candidates': [f"{c['file']}::{c['signature']}" for c in cross_file],
         }
 
@@ -258,29 +287,40 @@ def _check_common_pair_checks(
         )
 
     resolved_buggy: list[dict[str, Any]] = []
+    seen_buggy_keys: set[tuple[str, str, str]] = set()
     for target in ground_truth.buggy.targets:
         res = resolve_variant_target(target, buggy_callables, 'buggy', prefix=prefix)
         if res['status'] != 'matched':
             issues.append(f"buggy ground_truth invalid: {res['reason']}")
             continue
-        c = res['callable']
-        if c.get('body_status') in _STUB_BODY_STATUSES:
-            issues.append(
-                f"Target method {c['class_name']}.{c['signature']} in {prefix}_buggy_db has stub body ({c.get('body_status')})"
+        matched_callables = res.get('callables') or [res['callable']]
+        usable = [c for c in matched_callables if c.get('body_status') not in _STUB_BODY_STATUSES]
+        if not usable:
+            stub_desc = ', '.join(
+                f"{c['class_name']}.{c['signature']} ({c.get('body_status')})"
+                for c in matched_callables
             )
-        resolved_buggy.append({
-            'file': c['file'],
-            'seed_file': c['file'],
-            'class_name': c['class_name'],
-            'method': c['method'],
-            'signature': c['signature'],
-            'start_line': c['start_line'],
-            'end_line': c['end_line'],
-            'body_status': c.get('body_status'),
-            'match_kind': res['match_kind'],
-        })
+            issues.append(f'Target method {stub_desc} in {prefix}_buggy_db has stub body')
+            usable = matched_callables
+        for c in usable:
+            tkey = (c['file'], c['class_name'], c['signature'])
+            if tkey in seen_buggy_keys:
+                continue
+            seen_buggy_keys.add(tkey)
+            resolved_buggy.append({
+                'file': c['file'],
+                'seed_file': c['file'],
+                'class_name': c['class_name'],
+                'method': c['method'],
+                'signature': c['signature'],
+                'start_line': c['start_line'],
+                'end_line': c['end_line'],
+                'body_status': c.get('body_status'),
+                'match_kind': res['match_kind'],
+            })
 
     resolved_fixed: list[dict[str, Any]] = []
+    seen_fixed_keys: set[tuple[str, str, str]] = set()
     if ground_truth.fixed.target_deleted:
         for b in resolved_buggy:
             still_present = [
@@ -297,18 +337,23 @@ def _check_common_pair_checks(
             if res['status'] != 'matched':
                 issues.append(f"fixed ground_truth invalid: {res['reason']}")
                 continue
-            c = res['callable']
-            resolved_fixed.append({
-                'file': c['file'],
-                'seed_file': c['file'],
-                'class_name': c['class_name'],
-                'method': c['method'],
-                'signature': c['signature'],
-                'start_line': c['start_line'],
-                'end_line': c['end_line'],
-                'body_status': c.get('body_status'),
-                'match_kind': res['match_kind'],
-            })
+            matched_callables = res.get('callables') or [res['callable']]
+            for c in matched_callables:
+                tkey = (c['file'], c['class_name'], c['signature'])
+                if tkey in seen_fixed_keys:
+                    continue
+                seen_fixed_keys.add(tkey)
+                resolved_fixed.append({
+                    'file': c['file'],
+                    'seed_file': c['file'],
+                    'class_name': c['class_name'],
+                    'method': c['method'],
+                    'signature': c['signature'],
+                    'start_line': c['start_line'],
+                    'end_line': c['end_line'],
+                    'body_status': c.get('body_status'),
+                    'match_kind': res['match_kind'],
+                })
 
     return issues, resolved_buggy, resolved_fixed
 

@@ -55,7 +55,7 @@ class Limits:
     compile_timeout_seconds: int = 180
     database_run_timeout_seconds: int = 300
     task_wall_timeout_seconds: int = 1800
-    generalization_task_wall_timeout_seconds: int = 2700
+    generalization_task_wall_timeout_seconds: int = 3600
     query_graph_recursion_limit: int = 256
 
     def __post_init__(self):

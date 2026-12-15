@@ -1033,6 +1033,7 @@ class PackedVariantDBBuilder:
             for u in grp['units']:
                 sid = u['strategy_id']
                 resolved_targets: list[dict[str, Any]] = []
+                seen_target_keys: set[tuple[str, str, str]] = set()
                 res_issues: list[str] = []
                 for raw_t in u.get('targets') or []:
                     vt = VariantTarget.model_validate(raw_t)
@@ -1040,22 +1041,36 @@ class PackedVariantDBBuilder:
                     if res['status'] != 'matched':
                         res_issues.append(res.get('reason', 'Unresolved target'))
                         continue
-                    c = res['callable']
-                    if u['expected_alert'] and c.get('body_status') in _STUB_BODY_STATUSES:
-                        res_issues.append(
-                            f"TP target {c['class_name']}.{c['signature']} has stub body ({c.get('body_status')})"
-                        )
-                        continue
-                    resolved_targets.append({
-                        'file': c['file'],
-                        'seed_file': c['file'],
-                        'class_name': c['class_name'],
-                        'method': c['method'],
-                        'signature': c['signature'],
-                        'start_line': c['start_line'],
-                        'end_line': c['end_line'],
-                        'body_status': c.get('body_status'),
-                    })
+                    matched_callables = res.get('callables') or [res['callable']]
+                    if u['expected_alert']:
+                        usable = [
+                            c for c in matched_callables
+                            if c.get('body_status') not in _STUB_BODY_STATUSES
+                        ]
+                        if not usable:
+                            stub_desc = ', '.join(
+                                f"{c['class_name']}.{c['signature']} ({c.get('body_status')})"
+                                for c in matched_callables
+                            )
+                            res_issues.append(f'TP target {stub_desc} has stub body')
+                            continue
+                    else:
+                        usable = matched_callables
+                    for c in usable:
+                        tkey = (c['file'], c['class_name'], c['signature'])
+                        if tkey in seen_target_keys:
+                            continue
+                        seen_target_keys.add(tkey)
+                        resolved_targets.append({
+                            'file': c['file'],
+                            'seed_file': c['file'],
+                            'class_name': c['class_name'],
+                            'method': c['method'],
+                            'signature': c['signature'],
+                            'start_line': c['start_line'],
+                            'end_line': c['end_line'],
+                            'body_status': c.get('body_status'),
+                        })
 
                 if not resolved_targets:
                     strategies_lock[sid] = {

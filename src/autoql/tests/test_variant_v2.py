@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
@@ -55,6 +56,8 @@ from autoql.variant_gen.strategy_registry import (
     is_neutral_variant_class_name,
 )
 from autoql.variant_gen.variant_evaluator import evaluate_query_on_packed_suite
+from autoql.variant_gen.variant_prompts import VariantTarget
+from autoql.variant_gen.variant_verifier import resolve_variant_target
 
 
 def _make_fake_class_bytes(major: int) -> bytes:
@@ -957,6 +960,118 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
             self.assertIn('stub body', suite['strategies']['V-K2']['error'])
             self.assertEqual(set(suite['ready_strategies']), {'V-P1', 'V-B1'})
 
+    def test_overloaded_methods_resolve_by_file_class_method_without_signature(self):
+        callables = [
+            {
+                'file': 'com/demo/VarVB2_FakeGuard.java',
+                'class_name': 'VarVB2_FakeGuard',
+                'method': 'unpackArchive',
+                'signature': 'unpackArchive(java.util.jar.JarFile,java.io.File)',
+                'start_line': 5,
+                'end_line': 8,
+                'body_status': 'non_trivial',
+            },
+            {
+                'file': 'com/demo/VarVB2_FakeGuard.java',
+                'class_name': 'VarVB2_FakeGuard',
+                'method': 'unpackArchive',
+                'signature': 'unpackArchive(java.util.jar.JarFile,java.io.File,java.io.FileFilter)',
+                'start_line': 10,
+                'end_line': 25,
+                'body_status': 'non_trivial',
+            },
+        ]
+
+        # Without signature: matches all same-name overloads in the class (aligning with Evaluator)
+        res_all = resolve_variant_target(
+            VariantTarget(
+                file='com/demo/VarVB2_FakeGuard.java',
+                class_name='VarVB2_FakeGuard',
+                method='unpackArchive',
+            ),
+            callables,
+            'buggy',
+            prefix='from',
+        )
+        self.assertEqual(res_all['status'], 'matched')
+        self.assertEqual(res_all['match_kind'], 'class_and_method_overloads')
+        self.assertEqual(len(res_all['callables']), 2)
+
+        # With explicit signature: still narrows to the exact single overload
+        res_sig = resolve_variant_target(
+            VariantTarget(
+                file='com/demo/VarVB2_FakeGuard.java',
+                class_name='VarVB2_FakeGuard',
+                method='unpackArchive',
+                signature='unpackArchive(JarFile,File,FileFilter)',
+            ),
+            callables,
+            'buggy',
+            prefix='from',
+        )
+        self.assertEqual(res_sig['status'], 'matched')
+        self.assertEqual(res_sig['match_kind'], 'normalized_signature')
+        self.assertEqual(len(res_sig['callables']), 1)
+
+        # End-to-end PackedVariantDBBuilder accepts overloaded TP & TN units without signature
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_tp = root / 'VarVB2_FakeGuard.java'
+            src_tp.write_text('package com.demo; class VarVB2_FakeGuard {}', encoding='utf-8')
+            src_tn = root / 'VarVB3_Guard.java'
+            src_tn.write_text('package com.demo; class VarVB3_Guard {}', encoding='utf-8')
+            approved = [
+                {
+                    'strategy_id': 'V-B2',
+                    'strategy_name': 'Flawed Sanitizer',
+                    'category': 'B',
+                    'base_side': 'buggy',
+                    'expected_alert': True,
+                    'variant_class_name': 'VarVB2_FakeGuard',
+                    'rel_path': 'com/demo/VarVB2_FakeGuard.java',
+                    'source_file': str(src_tp),
+                    'targets': [{'file': 'com/demo/VarVB2_FakeGuard.java', 'class_name': 'VarVB2_FakeGuard', 'method': 'unpackArchive'}],
+                    'cp_entries': [],
+                },
+                {
+                    'strategy_id': 'V-B3',
+                    'strategy_name': 'Multi-Step Sanitizer',
+                    'category': 'B',
+                    'base_side': 'fixed',
+                    'expected_alert': False,
+                    'variant_class_name': 'VarVB3_Guard',
+                    'rel_path': 'com/demo/VarVB3_Guard.java',
+                    'source_file': str(src_tn),
+                    'targets': [{'file': 'com/demo/VarVB3_Guard.java', 'class_name': 'VarVB3_Guard', 'method': 'unpackArchive'}],
+                    'cp_entries': [],
+                },
+            ]
+
+            def fake_callables(*, db_dir, **kwargs):
+                if 'buggy' in str(db_dir):
+                    return callables
+                return [
+                    {**c, 'file': 'com/demo/VarVB3_Guard.java', 'class_name': 'VarVB3_Guard'}
+                    for c in callables
+                ]
+
+            builder = PackedVariantDBBuilder(
+                output_dir=root,
+                codeql=SimpleNamespace(),
+                seed_env={'sides': {'buggy': {'javac_path': 'javac'}, 'fixed': {'javac_path': 'javac'}}},
+                deadline=time.time() + 120,
+            )
+            with patch('autoql.variant_gen.packed_builder._compile_side', return_value={'ok': True, 'stderr': '', 'stdout': ''}), \
+                 patch('autoql.variant_gen.packed_builder._create_seed_db', return_value={'ok': True, 'stderr': ''}), \
+                 patch('autoql.variant_gen.packed_builder._query_db_callables', side_effect=fake_callables):
+                suite = builder.build(approved_units=approved, skipped_records={})
+
+            self.assertEqual(suite['strategies']['V-B2']['status'], 'READY')
+            self.assertEqual(suite['strategies']['V-B3']['status'], 'READY')
+            self.assertEqual(len(suite['strategies']['V-B2']['resolved_targets']), 2)
+            self.assertEqual(len(suite['strategies']['V-B3']['resolved_targets']), 2)
+            self.assertEqual(set(suite['ready_strategies']), {'V-B2', 'V-B3'})
+
 
 class GuardPromptAndGraphV2Tests(unittest.TestCase):
     def test_anti_shortcut_official_query_import_guard(self):
@@ -1131,6 +1246,81 @@ class GuardPromptAndGraphV2Tests(unittest.TestCase):
             self.assertEqual(final['stop_reason'], 'all_variants_passed')
             self.assertEqual(final['best_query']['candidate'], 3)
             self.assertIn('Original Repository Alert Explosion Guard', (root / 'attempts' / '2' / 'variant_feedback.txt').read_text(encoding='utf-8'))
+
+    def test_timeout_expired_recovers_best_query_and_default_wall_timeout_is_3600(self):
+        self.assertEqual(Limits().generalization_task_wall_timeout_seconds, 3600)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp,
+                buggy_commit='a' * 40,
+                fix_commit='b' * 40,
+                cve_id='CVE-TEST-TO',
+                buggy_db_path='old',
+                fixed_db_path='new',
+            )
+
+            class TimeoutOnSecondAnalyzeCompiler:
+                pack = root / 'ql'
+                analyze_calls = 0
+
+                def compile(self, path, attempt):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, db, path, side, attempt):
+                    self.analyze_calls += 1
+                    if attempt >= 2:
+                        raise subprocess.TimeoutExpired(['codeql', 'database', 'analyze'], 60)
+                    return {'runs': []}, {'returncode': 0}
+
+            class FakeEvaluator:
+                granularity = 'function'
+
+                def evaluate(self, old, new):
+                    return {
+                        'verified': True,
+                        'evaluation_granularity': 'function',
+                        'fixed_target_status': 'disappeared',
+                        'buggy': {'num_results': 1, 'hits': [{'result_id': [0, 0], 'basis': 'primary', 'function_hit': True}]},
+                        'fixed': {'num_results': 0, 'hits': []},
+                    }
+
+            class FakeGate:
+                def evaluate_candidate(self, *, candidate, **kwargs):
+                    return {
+                        'anchor_aligned': True,
+                        'passed_variants': 5,
+                        'total_applicable_variants': 6,
+                        'passed_tn_variants': 1,
+                        'total_tn_variants': 2,
+                        'all_variants_passed': False,
+                        'request_semantic_repair': True,
+                        'repair_feedback': 'Fix V-B1.',
+                        'seed_alignment': {'status': 'anchor_aligned'},
+                        'variant_generation': {'status': 'completed'},
+                        'four_dim_evaluation': {'dimensions': {}},
+                    }
+
+            llm = FakeLLM([
+                AIMessage(content=_make_ql_block('import java\nfrom Method m where m.fromSource() select m, "c1"', 'c1')),
+                AIMessage(content=_make_ql_block('import java\nfrom Method m where m.fromSource() select m, "c2"', 'c2')),
+            ])
+            limits = Limits(max_query_attempts=4, max_semantic_repairs=3, early_stop_stagnant_rounds=2)
+            final = run_query(
+                task=task,
+                spec={'vulnerability_summary': 'Test', 'evidence': []},
+                llm=llm,
+                retrieval=RetrievalContext(tmp, limits),
+                codeql=TimeoutOnSecondAnalyzeCompiler(),
+                evaluator=FakeEvaluator(),
+                limits=limits,
+                variant_gate=FakeGate(),
+            )
+            self.assertEqual(final['final_status'], 'query_verified')
+            self.assertEqual(final['stop_reason'], 'subprocess_timeout_fallback')
+            self.assertEqual(final['best_query']['candidate'], 1)
+            self.assertTrue((root / 'final.ql').is_file())
+            self.assertTrue((root / 'generalization_summary.json').is_file())
 
 
 class OrchestratorAndCliV2WiringTests(unittest.TestCase):

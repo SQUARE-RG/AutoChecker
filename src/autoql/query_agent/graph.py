@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
 from typing import Any
 
 from langchain_core.messages import HumanMessage, ToolMessage, messages_to_dict
@@ -619,7 +620,7 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             start['generation_phase'] = 'initial'
     try:
         return graph.compile().invoke(start, {'recursion_limit': limits.query_graph_recursion_limit})
-    except BudgetExceeded as exc:
+    except (BudgetExceeded, subprocess.TimeoutExpired) as exc:
         state_file = output / 'query_state.json'
         if state_file.is_file():
             try:
@@ -628,10 +629,15 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 saved = None
             best = saved.get('best_query') if isinstance(saved, dict) else None
             if isinstance(best, dict) and best.get('query_code'):
+                stop_reason = (
+                    'subprocess_timeout_fallback'
+                    if isinstance(exc, subprocess.TimeoutExpired)
+                    else 'wall_budget_exhausted_fallback'
+                )
                 recovered = dict(saved)
                 recovered.update(
                     final_status='query_verified',
-                    stop_reason='wall_budget_exhausted_fallback',
+                    stop_reason=stop_reason,
                     budget_interrupted_reason=str(exc),
                     query_code=best['query_code'],
                     query_path=best['query_path'],
