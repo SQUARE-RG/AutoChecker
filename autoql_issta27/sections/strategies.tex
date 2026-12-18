@@ -1,0 +1,181 @@
+\section{Problem Formalization and Principled Variant Strategies}
+\label{sec:formulation}
+
+As our motivating example illustrates, targeted code variants can expose hidden logic defects that pass single-commit validation. Turning this observation into a principled methodology requires answering two foundational questions: how to rigorously define generalization across the semantic components of a data-flow rule, and how to systematically construct diagnostic variants that test each component's recall and precision boundaries. To answer the first question, we formalize data-flow detection rules as a four-tuple of source, sink, propagation, and barrier components, and formulate component-wise generalization as a constrained optimization objective over a finite suite of single-dimension variants (Section~\ref{sec:formal-model}). To answer the second, we examine the official test cases of 72 CodeQL Java security queries (comprising 116 Java test files and 936 test methods) to investigate how security experts validate rule generalization (Section~\ref{sec:empirical-study}), and distill their recurring test patterns into 13 single-variable, single-label variant strategies mapped directly to our formal model (Section~\ref{sec:variant-strategies}).
+
+\subsection{Formalizing Data-Flow Rules and Generalization}
+\label{sec:formal-model}
+
+\paragraph{Problem Scope.}
+We focus on \emph{API-anchored, data-flow security vulnerabilities} in Java---vulnerabilities defined by untrusted, sensitive, or protocol-specific values flowing into security-critical operations without proper validation or sanitization. An audit of all 118 official Java security queries in \texttt{codeql/java-queries} (v1.8.2, spanning 64 CWEs) shows that 86 queries (72.9\%) follow data-flow or configuration-flow paradigms. In this work, we target single-flow data-flow rules anchored on public standard-library or ecosystem APIs (e.g., path traversal, command/SQL/LDAP/expression/template injection, SSRF, XSS, unsafe deserialization, and log injection). Rules relying purely on project-wide sensitive-name regular expressions (e.g., guessing secret variable names), repository-specific business authorization logic, or multi-flag external configuration files (e.g., Android XML manifests or \texttt{.properties} files) fall outside our current scope and are left to future work.
+
+\paragraph{Program Abstraction.}
+Given a Java program $P$, a static analyzer constructs a semantic program representation $G(P) = \langle V, E_{\text{ast}}, E_{\text{cfg}}, E_{\text{dfg}}, \preceq, \mathcal{F} \rangle$, where $V$ is the set of program nodes (expressions, parameters, fields, and call sites); $E_{\text{ast}}$, $E_{\text{cfg}}$, and $E_{\text{dfg}}$ capture syntax, control-flow, and interprocedural data- or taint-flow edges; $\preceq$ denotes the subtype and method-override relation; and $\mathcal{F}$ denotes library flow summaries (such as CodeQL's Models-as-Data specifications).
+
+\paragraph{Four-Tuple Rule Model.}
+We formalize a data-flow vulnerability detection rule $Q$ as a four-tuple over $G(P)$:
+\begin{equation}
+  Q = \langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle
+  \label{eq:four-tuple}
+\end{equation}
+where each component defines a distinct semantic predicate:
+\begin{enumerate}
+  \item \textbf{Source ($\mathcal{S} \subseteq V$):} identifies entry points of untrusted, sensitive, or protocol-specific values (e.g., HTTP parameters, CLI arguments, or \texttt{ZipEntry.getName()}).
+  \item \textbf{Sink ($\mathcal{K} \subseteq V$):} identifies security-sensitive operations that trigger the vulnerability (e.g., file-writing calls, process execution, or SQL execution), ideally closed downward under the subtype relation $\preceq$ and scoped to dangerous parameter slots rather than whole calls.
+  \item \textbf{Propagation ($\mathcal{P} \subseteq V \times V$):} specifies how values flow from sources to sinks across method calls, object fields, callbacks, containers, and standard library wrappers via interprocedural data/taint tracking and summary steps.
+  \item \textbf{Barrier ($\mathcal{B} \subseteq V$):} identifies nodes that legitimately block unsafe flow, either through value-transforming sanitizers (e.g., escaping or safe type narrowing) or branch-sensitive control-flow guards that validate the flowing value strictly before the sink executes.
+\end{enumerate}
+
+Let $\text{Reach}_{\mathcal{P} \setminus \mathcal{B}}(s, k)$ hold if $G(P)$ contains a feasible path from source $s$ to sink $k$ along edges in $\mathcal{P}$ that is not blocked by any node in $\mathcal{B}$. Rule $Q$ reports a vulnerability on program $P$ if and only if:
+\begin{equation}
+  Q(P) = 1 \iff \exists s \in \mathcal{S}(P),\; k \in \mathcal{K}(P):\; \text{Reach}_{\mathcal{P} \setminus \mathcal{B}}(s, k).
+  \label{eq:vuln-pred}
+\end{equation}
+
+\paragraph{Component-Wise Generalization Objective.}
+Given a CVE commit pair $(P_{\text{vuln}}, P_{\text{fix}})$, existing synthesis pipelines validate only $Q(P_{\text{vuln}}) = 1 \land Q(P_{\text{fix}}) = 0$. As illustrated in Section~\ref{sec:motivation}, checking only this single pair leaves the four predicates $\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}$ severely under-constrained: a rule can pass by relying on project-specific helper names, over-specializing to the single API or code structure in $P_{\text{vuln}}$, or leaving its generalized logic untested.
+
+In practice, exhaustively verifying a static analysis rule across all semantically equivalent programs is undecidable, and no realistic query achieves perfect recall and precision along every dimension simultaneously. Rather than imposing an unattainable binary perfection criterion, we formulate rule generalization as a constrained optimization objective over a finite diagnostic variant suite. Specifically, for each dimension $d \in \{\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}\}$, we construct two sets of single-dimension variants derived from the appropriate base commit $P \in \{P_{\text{vuln}}, P_{\text{fix}}\}$ using neutral, non-project-specific identifiers:
+\begin{itemize}
+  \item \textbf{Positive variants ($\mathcal{V}^+_d$, expected TP):} alter only dimension $d$ while preserving an unguarded vulnerable flow or breaking a patch's enforcement, probing whether $Q$ maintains recall across equivalent vulnerable forms and resists incomplete fixes.
+  \item \textbf{Negative variants ($\mathcal{V}^-_d$, expected TN):} alter only dimension $d$ so that the resulting program is genuinely safe, probing whether $Q$ maintains precision on benign inputs, safe API parameter roles, and alternative valid defenses.
+\end{itemize}
+Let $\mathcal{V} = \bigcup_{d \in \{\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}\}} (\mathcal{V}^+_d \cup \mathcal{V}^-_d)$ denote the complete variant suite. Our goal is to synthesize a rule $Q = \langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ that maximizes diagnostic agreement across all four dimensions while strictly preserving accuracy on the original CVE commits:
+\begin{equation}
+  \max_{Q}\; \text{GenScore}(Q, \mathcal{V})
+  \quad \text{subject to} \quad
+  Q(P_{\text{vuln}}) = 1 \;\land\; Q(P_{\text{fix}}) = 0,
+  \label{eq:gen-obj}
+\end{equation}
+where
+\begin{equation}
+  \text{GenScore}(Q, \mathcal{V}) = \frac{1}{|\mathcal{V}|}
+  \sum_{d \in \{\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}\}}
+  \left(
+    \sum_{P^+ \in \mathcal{V}^+_d} \mathbb{I}\big[Q(P^+) = 1\big]
+    + \sum_{P^- \in \mathcal{V}^-_d} \mathbb{I}\big[Q(P^-) = 0\big]
+  \right).
+  \label{eq:gen-score}
+\end{equation}
+Because every variant in $\mathcal{V}$ uses neutral identifiers instead of repository-internal business names, maximizing $\text{GenScore}(Q, \mathcal{V})$ naturally penalizes rules that overfit to project-specific naming while guiding iterative refinement to broaden recall and tighten precision across $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$. Here, the constraint $Q(P_{\text{vuln}}) = 1 \land Q(P_{\text{fix}}) = 0$ checks alert accuracy at the target CVE location on the original commits (further guarded against unrelated false positives in Section~\ref{sec:approach}).
+
+
+
+\subsection{Empirical Study of Official CodeQL Security Tests}
+\label{sec:empirical-study}
+
+Achieving Equation~\eqref{eq:gen-obj} in practice hinges on how the finite variant suite $\mathcal{V}$ is constructed: arbitrary or unrealistic mutations would misguide refinement rather than improve generalization. Security experts who maintain production static analyzers have established mature practices for testing whether a detection rule generalizes beyond a single vulnerability instance. To ground $\mathcal{V}$ in this practice, we conduct an empirical study of the official CodeQL Java security tests, whose recurring patterns directly inform our variant strategies in Section~\ref{sec:variant-strategies}.
+
+\paragraph{Study Scope and Method.}
+In CodeQL's official Java repository (\texttt{codeql/java-queries}), each security query is accompanied by a test suite consisting of one or more Java test files containing positive, negative, and adversarial test methods paired with \texttt{.expected} ground-truth alerts. Starting from the 86 data-flow and configuration-flow security queries, we located and manually inspected the official tests for 72 queries (the remaining 14 use non-standard or shared test layouts), covering 116 unique Java test files, 936 test methods, and 13,287 non-empty lines of Java test code. Table~\ref{tab:empirical-scope} summarizes their distribution across four vulnerability families. We intentionally included security-primitive check and configuration-adjacent queries in the audit because their tests also exhibit core single-flow data-flow idioms---such as check-after-sink ordering (\texttt{CWE-347}), broken guard control flow (\texttt{CWE-295}), and equivalent defenses (\texttt{CWE-1204})---while deferring only multi-flag and external-file configuration mutations to future work. For every inspected test file, we cataloged how test authors construct positive (TP), negative (TN), and adversarial test methods across sources, sinks, propagation structures, and defenses, extracting 39 fine-grained test construction patterns.
+
+\begin{table}[htb]
+  \centering
+  \caption{Scale and distribution of the inspected official CodeQL Java security tests across four vulnerability families. Totals for Java files and test methods are deduplicated across four shared test files (\texttt{CWE-089} and \texttt{CWE-129}).}
+  \label{tab:empirical-scope}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l r r r >{\raggedright\arraybackslash}p{5.5cm}@{}}
+    \toprule
+    \textbf{Vulnerability Family} & \textbf{Queries} & \textbf{Files} & \textbf{Methods} & \textbf{Representative Queries} \\
+    \midrule
+    External taint to ecosystem sinks & 25 & 59 & 485 & \texttt{TaintedPath}, \texttt{SqlTainted}, \texttt{XSS}, \texttt{UnsafeDeserialization}, \texttt{RequestForgery} \\
+    External taint to domain sinks & 16 & 27 & 195 & \texttt{XXE}, \texttt{SpelInjection}, \texttt{PartialPathTraversal} \\
+    Protocol-object sources & 11 & 14 & 123 & \texttt{ZipSlip}, \texttt{StackTraceExposure} \\
+    Security-primitive checks \& configs & 20 & 20 & 163 & \texttt{MissingJWTSignatureCheck}, \texttt{StaticInitializationVector} \\
+    \midrule
+    \textbf{Total (deduplicated)} & \textbf{72} & \textbf{116} & \textbf{936} & \textbf{13,287 LOC; 39 test patterns extracted} \\
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+\paragraph{Key Empirical Findings.}
+Four recurring practices emerge across the 936 inspected test methods:
+\begin{enumerate}
+  \item \textbf{Controlled single-axis flips:} Test authors repeatedly hold the surrounding code fixed and mutate a single semantic component at a time, for example by swapping only the archive entry type, only a sink overload, or only one guard branch, so that each test isolates one concrete capability of the rule.
+  \item \textbf{Dual benign controls prevent over-broad rules:} To guard against sink-only or overly permissive queries, official suites pair vulnerable cases with two systematic negative controls: (a) keeping the exact sink while replacing the source with a constant or trusted value (\texttt{CWE-023}, \texttt{CWE-113}, \texttt{CWE-129}), and (b) keeping the exact sink API while moving tainted input into a harmless parameter role or safe overload, such as template data contexts, query strings after `\texttt{?}', or non-shell argument lists (\texttt{CWE-078}, \texttt{CWE-090}, \texttt{CWE-094}, \texttt{CWE-552}).
+  \item \textbf{Multi-hop and carrier propagation separates real data flow from syntax matching:} Mature suites routinely route taint across helper methods, wrapper objects, lambda callbacks, arrays, lists, maps, \texttt{StringBuilder}/\texttt{String.format}, and stream wrappers, while also splitting fluent call chains into local variables and mutating objects after construction (\texttt{CWE-022}, \texttt{CWE-078}, \texttt{CWE-502}, \texttt{CWE-917}).
+  \item \textbf{Equivalent defenses and adversarial bypasses discriminate barrier precision:} The sharpest quality separator across suites is testing both alternative valid defenses (e.g., multiple path-validation idioms or cross-method validators in \texttt{CWE-022}) and ``look-alike'' flawed fixes, such as \texttt{replaceFirst} instead of \texttt{replaceAll}, single-pass URL decoding, prefix checks missing a path separator, mutable allowlists, inverted \texttt{if}/\texttt{else} branches, missing \texttt{return}/\texttt{throw} fall-throughs, and checks executed after the sink (\texttt{CWE-023}, \texttt{CWE-089}, \texttt{CWE-113}, \texttt{CWE-117}, \texttt{CWE-347}, \texttt{CWE-552}).
+\end{enumerate}
+
+\subsection{Thirteen Single-Variable, Single-Label Variant Strategies}
+\label{sec:variant-strategies}
+
+Drawing on these empirical findings, we distill the 39 recurring test construction patterns into a compact catalog of 13 variant strategies for automated rule synthesis. Translating human-authored test idioms into reliable, diagnostic LLM-synthesized tests requires three design choices:
+
+\begin{enumerate}
+  \item \textbf{Single-variable perturbation:} Focusing on the four data-flow dimensions $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ (leaving multi-flag external configuration patterns to future work), we deduplicate isomorphic patterns across CWEs so that each strategy alters exactly one component of the four-tuple. When a candidate query fails on a variant, the failure points directly to the responsible predicate.
+  \item \textbf{Single-label polarity and atomic decomposition:} Several raw testing idioms either mix TP and TN sub-cases within one pattern (such as pairing vulnerable sinks with safe parameter roles or equivalent defenses) or bundle distinct mechanisms and base commits together (such as sink overloads versus subtype polymorphism, or AST rewrites on the vulnerable seed versus check-after-sink reordering on the patched seed). In automated synthesis, compound strategies invite polarity errors and obscure diagnostic feedback. We therefore isolate negative controls into dedicated TN strategies (\texttt{V-S2}, \texttt{V-K3}, and \texttt{V-B1}) and split multi-mechanism patterns into atomic units (\texttt{V-K1a}/\texttt{V-K1b} and \texttt{V-P3a}/\texttt{V-P3b}), ensuring that every strategy carries one fixed ground-truth label (\textbf{TP} or \textbf{TN}) and one clear mutation target.
+  \item \textbf{Universal neutral naming and deletion-patch support:} Rather than spending a separate variant on renaming alone, \emph{every} variant is generated as a self-contained top-level class with neutral, non-polarity-leaking class and method names (forbidding original repository business names and tokens such as \texttt{Buggy}, \texttt{Fixed}, or \texttt{Safe}), preventing candidate rules from relying on repository-internal identifiers across the entire suite. Moreover, when a CVE patch simply deletes the vulnerable method (as in \texttt{CVE-2022-25842}), fix-derived strategies (\texttt{V-P3b}, \texttt{V-B2}, \texttt{V-B3}) are cleanly marked inapplicable, while \texttt{V-B1} switches its base from the fixed version to the vulnerable version to synthesize a valid standard defense directly.
+\end{enumerate}
+
+\begin{table}[t!]
+  \centering
+  \caption{The 13 single-variable, single-label variant strategies aligned with $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$. Base side indicates whether the variant mutates the vulnerable (`\texttt{vul}') or patched (`\texttt{fix}') seed; for deletion-only patches, \texttt{V-B1} switches to `\texttt{vul}' and \texttt{V-P3b}/\texttt{V-B2}/\texttt{V-B3} are skipped.}
+  \label{tab:variant-strategies}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l c c c >{\raggedright\arraybackslash}p{5.7cm} >{\raggedright\arraybackslash}p{4.6cm}@{}}
+    \toprule
+    \textbf{ID} & \textbf{Dim.} & \textbf{Base} & \textbf{Label} & \textbf{Single-Variable Mutation} & \textbf{Official CWE Grounding \& Exposed Defect} \\
+    \midrule
+    \texttt{V-S1} & $\mathcal{S}$ & \texttt{vul} & TP & Swap input entry or sibling carrier within the same source contract (e.g., \texttt{ZipEntry} $\to$ \texttt{JarEntry}, or framework entry $\to$ standard external source). & \texttt{022, 079, 094, 502}: Catches rules bound to one entry API or narrow carrier class. \\
+    \texttt{V-S2} & $\mathcal{S}$ & \texttt{vul} & TN & Keep the exact sink intact but replace the untrusted/sensitive source with a compile-time constant or trusted local value. & \texttt{023, 113, 129, 940}: Catches sink-only rules that ignore source constraints. \\
+    \midrule
+    \texttt{V-K1a} & $\mathcal{K}$ & \texttt{vul} & TP & Invoke a sibling dangerous overload or move taint to another dangerous parameter slot/receiver on the same sink API family. & \texttt{022, 078, 117, 643}: Catches rigid arity or fixed parameter-index matching. \\
+    \texttt{V-K1b} & $\mathcal{K}$ & \texttt{vul} & TP & Trigger the vulnerability through a custom subclass or interface implementation of a non-final core sink type. & \texttt{094, 502, 643}: Catches exact concrete-class checks missing subtype closure ($\preceq$). \\
+    \texttt{V-K2} & $\mathcal{K}$ & \texttt{vul} & TP & Replace the sink with a compatible equivalent dangerous API from another JDK package or library (e.g., \texttt{java.io} $\to$ \texttt{java.nio.file}). & \texttt{022, 074, 090, 918}: Catches sinks limited to the single library used in the CVE. \\
+    \texttt{V-K3} & $\mathcal{K}$ & \texttt{vul} & TN & Keep the same sink API family but place taint in a safe parameter role, safe overload, or safe mode (e.g., non-shell arg list). & \texttt{078, 090, 094, 552}: Catches coarse sink matching that ignores parameter roles. \\
+    \midrule
+    \texttt{V-P1} & $\mathcal{P}$ & \texttt{vul} & TP & Route tainted values across newly added helper methods, wrapper POJO fields/getters, or lambda/callback boundaries. & \texttt{022, 078, 502, 611}: Catches local-only AST or intraprocedural rules. \\
+    \texttt{V-P2} & $\mathcal{P}$ & \texttt{vul} & TP & Pass tainted values through standard carriers (\texttt{List}, \texttt{Map}, arrays, \texttt{StringBuilder}, \texttt{String.format}, or stream wrappers). & \texttt{022, 078, 089, 918}: Catches strict value-flow rules missing container/taint steps. \\
+    \texttt{V-P3a} & $\mathcal{P}$ & \texttt{vul} & TP & Split fluent call chains into local aliases with harmless intermediate statements, or overwrite a benign object via a setter before the sink. & \texttt{078, 079, 502, 917}: Catches adjacent AST nesting and missed post-update state. \\
+    \texttt{V-P3b} & $\mathcal{P}$ & \texttt{fix} & TP & Keep the patched validation intact on the same variable, but move the sink execution strictly \emph{before} the check. & \texttt{190, 273, 347}: Catches barriers lacking control-flow ordering (dominance). \\
+    \midrule
+    \texttt{V-B1} & $\mathcal{B}$ & \texttt{fix}$^*$ & TN & Replace the fix with an equivalent standard defense, flipped guard polarity, or cross-method throwing validator ($^*$uses \texttt{vul} if fix deletes method). & \texttt{022, 089, 501, 601}: Catches barriers overfitted to the original patch syntax or method boundary. \\
+    \texttt{V-B2} & $\mathcal{B}$ & \texttt{fix} & TP & Retain a superficially similar sanitizer/check shell but inject a classic bypass (e.g., missing separator, single decode, \texttt{replaceFirst}, mutable allowlist). & \texttt{023, 089, 113, 117, 552}: Catches overly permissive sanitizers that trust incomplete checks. \\
+    \texttt{V-B3} & $\mathcal{B}$ & \texttt{fix} & TP & Keep the guard syntax intact but break enforcement: drop \texttt{return}/\texttt{throw} fall-through, invert \texttt{if}/\texttt{else}, drop half of \texttt{\&\&}, or check an unrelated variable. & \texttt{023, 117, 295, 940}: Catches method-level guard presence checks unbound to flow or branch polarity. \\
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+Table~\ref{tab:variant-strategies} summarizes the resulting 13 single-variable, single-label strategies (10 TP and 3 TN) along with their official CWE grounding and the exact rule defects they expose. These strategies populate the positive and negative variant sets in Equation~\eqref{eq:gen-score}: $\mathcal{V}^+_{\mathcal{S}}$ is instantiated by \texttt{V-S1} and $\mathcal{V}^-_{\mathcal{S}}$ by \texttt{V-S2}; $\mathcal{V}^+_{\mathcal{K}}$ by \texttt{V-K1a}, \texttt{V-K1b}, and \texttt{V-K2}, and $\mathcal{V}^-_{\mathcal{K}}$ by \texttt{V-K3}; $\mathcal{V}^+_{\mathcal{P}}$ by \texttt{V-P1}, \texttt{V-P2}, \texttt{V-P3a}, and \texttt{V-P3b} (all four test flow connectivity or check-before-sink ordering, so $\mathcal{V}^-_{\mathcal{P}} = \emptyset$); and $\mathcal{V}^-_{\mathcal{B}}$ by \texttt{V-B1}, while $\mathcal{V}^+_{\mathcal{B}}$ is instantiated by \texttt{V-B2} and \texttt{V-B3}.
+
+\begin{table}[t!]
+  \centering
+  \caption{Concrete Java variants instantiated from Table~\ref{tab:variant-strategies} on our running example \texttt{CVE-2022-25842} (simplified excerpts preserving the exact semantics). Because the original patch removes \texttt{IOUtils.unzip}, \texttt{V-P3b}, \texttt{V-B2}, and \texttt{V-B3} are inapplicable, while \texttt{V-B1} builds a safe NIO defense directly from the vulnerable seed.}
+  \label{tab:running-variants}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l p{7.1cm} >{\raggedright\arraybackslash}p{4.9cm}@{}}
+    \toprule
+    \textbf{Strategy} & \textbf{Synthesized Java Variant Excerpt (Neutral Names)} & \textbf{Semantic Effect on Rule Evaluation} \\
+    \midrule
+    \begin{tabular}[t]{@{}l@{}}\texttt{V-S1}\\($\mathcal{S}$, TP)\end{tabular} &
+    \begin{tabular}[t]{@{}l@{}}{\scriptsize\ttfamily JarEntry member = members.nextElement();}\\{\scriptsize\ttfamily File target = new File(rootDir, member.getName());}\\{\scriptsize\ttfamily drainMember(archive, member, target); // write}\end{tabular} &
+    Replaces \texttt{ZipEntry} with sibling carrier \texttt{JarEntry}; tests whether $\mathcal{S}$ generalizes across archive entry subtypes. \\
+    \midrule
+    \begin{tabular}[t]{@{}l@{}}\texttt{V-S2}\\($\mathcal{S}$, TN)\end{tabular} &
+    \begin{tabular}[t]{@{}l@{}}{\scriptsize\ttfamily final String LOCAL\_NAME = "agent-descriptor.properties";}\\{\scriptsize\ttfamily File target = new File(STAGING\_ROOT, LOCAL\_NAME);}\\{\scriptsize\ttfamily FileOutputStream sink = new FileOutputStream(target);}\end{tabular} &
+    Uses a compile-time constant filename with the identical write sink; catches rules that alert without tracking $\mathcal{S}$. \\
+    \midrule
+    \begin{tabular}[t]{@{}l@{}}\texttt{V-P1}\\($\mathcal{P}$, TP)\end{tabular} &
+    \begin{tabular}[t]{@{}l@{}}{\scriptsize\ttfamily MemberHint hint = describe(member); // wraps name}\\{\scriptsize\ttfamily File dest = locate(root, hint); \ \ \ // reads field}\\{\scriptsize\ttfamily transfer(archive, member, dest); \ \ // write}\end{tabular} &
+    Passes entry name through a wrapper object and three helper methods; enforces interprocedural tracking in $\mathcal{P}$. \\
+    \midrule
+    \begin{tabular}[t]{@{}l@{}}\texttt{V-P2}\\($\mathcal{P}$, TP)\end{tabular} &
+    \begin{tabular}[t]{@{}l@{}}{\scriptsize\ttfamily List\textless String\textgreater\ segs = new ArrayList\textless\textgreater();}\\{\scriptsize\ttfamily segs.add(member.getName());}\\{\scriptsize\ttfamily StringBuilder sb = new StringBuilder(root)}\\{\scriptsize\ttfamily \ \ .append(File.separator).append(segs.get(0));}\\{\scriptsize\ttfamily copyBytes(archive, member, new File(sb.toString()));}\end{tabular} &
+    Routes entry name through \texttt{ArrayList} and \texttt{StringBuilder} before writing; probes container and string-builder steps in $\mathcal{P}$. \\
+    \midrule
+    \begin{tabular}[t]{@{}l@{}}\texttt{V-B1}\\($\mathcal{B}$, TN)\end{tabular} &
+    \begin{tabular}[t]{@{}l@{}}{\scriptsize\ttfamily File dest = resolveWithin(base, member.getName());}\\{\scriptsize\ttfamily copyBytes(archive, member, dest); // safe write}\\{\scriptsize\ttfamily static File resolveWithin(Path b, String n) \{}\\{\scriptsize\ttfamily \ \ Path p = b.resolve(n).normalize();}\\{\scriptsize\ttfamily \ \ if (!p.startsWith(b)) throw new IOException();}\\{\scriptsize\ttfamily \ \ return p.toFile(); \}}\end{tabular} &
+    Constructs a valid Java NIO defense using a cross-method throwing guard; exposes $Q_0$'s \texttt{Path.resolve} sink defect and local-only barrier. \\
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+\paragraph{Running Example Instantiation.}
+Rather than instantiating all 13 strategies indiscriminately for every CVE, \systemname{} plans a compact, CVE-appropriate subset of applicable strategies and automatically filters out any semantically unfaithful variants (detailed in Section~\ref{sec:approach}). Table~\ref{tab:running-variants} shows the five verified Java variants retained on our running example \texttt{CVE-2022-25842}, directly corresponding to the five variants shown in Figure~\ref{fig:motivating-example}(b). Every variant preserves realistic Java idioms while mutating only a single semantic dimension and avoiding project-specific names (\texttt{IOUtils}, \texttt{unzip}). Because the original patch removes \texttt{IOUtils.unzip}, the fix-mutating strategies (\texttt{V-P3b}, \texttt{V-B2}, \texttt{V-B3}) are automatically skipped, while \texttt{V-B1} constructs a valid Java NIO defense with a cross-method validator directly from the vulnerable seed, exposing both hidden flaws in $Q_0$ without ever inspecting an external repository. Next, we describe how \systemname{} operationalizes this strategy catalog into an end-to-end automated framework with API grounding, label-faithfulness verification, and guarded refinement.
