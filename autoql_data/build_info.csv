@@ -1,8 +1,8 @@
 project_slug,status,jdk_version,mvn_version,gradle_version,use_gradlew,side,ant_version
-perwendel__spark_CVE-2018-9159_2.7.1,success,8,3.5.0,,False
-perwendel__spark_CVE-2016-9177_2.5.1,success,8,3.5.0,,False
-square__retrofit_CVE-2018-1000850_2.4.0,success,8,3.5.0,,False
-dromara__hutool_CVE-2018-17297_4.1.11,success,8,3.5.0,,False
+perwendel__spark_CVE-2018-9159_2.7.1,success,8,3.5.0,,False,both,
+perwendel__spark_CVE-2016-9177_2.5.1,success,8,3.5.0,,False,both,
+square__retrofit_CVE-2018-1000850_2.4.0,success,8,3.5.0,,False,both,
+dromara__hutool_CVE-2018-17297_4.1.11,success,8,3.5.0,,False,both,
 vert-x3__vertx-web_CVE-2018-12542_3.5.3.CR1,success,8,3.5.0,,False
 apache__jspwiki_CVE-2019-0225_2.11.0.M2,success,8,3.5.0,,False
 wildfly__wildfly_CVE-2018-1047_11.0.0.Final,success,8,3.5.0,,False
@@ -28,7 +28,7 @@ jeremylong__DependencyCheck_CVE-2018-12036_3.1.2,success,8,3.5.0,,False
 apache__rocketmq_CVE-2019-17572_4.6.0,success,8,3.5.0,,False
 vert-x3__vertx-web_CVE-2019-17640_3.9.3,success,8,3.5.0,,False
 apache__sling-org-apache-sling-servlets-resolver_CVE-2024-23673_2.10.0,success,8,3.5.0,,False
-x-stream__xstream_CVE-2013-7285_1.4.6,success,8,3.5.0,,False
+x-stream__xstream_CVE-2013-7285_1.4.6,success,8,3.5.0,,False,both,
 apache__myfaces_CVE-2011-4367_2.0.11,success,8,3.5.0,,False
 spring-cloud__spring-cloud-config_CVE-2020-5405_2.1.6.RELEASE,success,8,3.5.0,,False
 spring-cloud__spring-cloud-config_CVE-2020-5410_2.1.8.RELEASE,success,8,3.5.0,,False
@@ -42,8 +42,8 @@ apache__dolphinscheduler_CVE-2022-26884_2.0.5,success,8,3.5.0,,False
 kubernetes-client__java_CVE-2020-8570_client-java-parent-9.0.1,success,8,3.5.0,,False
 jenkinsci__git-client-plugin_CVE-2019-10392_2.8.4,success,8,3.5.0,,False
 jenkinsci__perfecto-plugin_CVE-2020-2261_1.17,success,8,3.5.0,,False,both,
-nahsra__antisamy_CVE-2017-14735_1.5.6,success,17,3.9.8,,False
-nahsra__antisamy_CVE-2016-10006_1.5.3,success,17,3.9.8,,False
+nahsra__antisamy_CVE-2017-14735_1.5.6,success,17,3.9.8,,False,both,
+nahsra__antisamy_CVE-2016-10006_1.5.3,success,17,3.9.8,,False,both,
 jenkinsci__workflow-cps-global-lib-plugin_CVE-2022-25174_544.vff04fa68714d,success,8,3.5.0,,False
 jenkinsci__docker-commons-plugin_CVE-2022-20617_1.17,success,8,3.5.0,,False
 jenkinsci__workflow-multibranch-plugin_CVE-2022-25175_706.vd43c65dec013,success,8,3.5.0,,False
@@ -69,7 +69,8 @@ apache__jspwiki_CVE-2019-10078_2.11.0.M3,success,8,3.5.0,,False
 apache__jspwiki_CVE-2019-10076_2.11.0.M3,success,8,3.5.0,,False
 apache__jspwiki_CVE-2019-10089_2.11.0.M4,success,8,3.5.0,,False
 DSpace__DSpace_CVE-2022-31192_5.10,success,8,3.5.0,,False
-jmrozanec__cron-utils_CVE-2021-41269_9.1.5,success,8,3.5.0,,False
+jmrozanec__cron-utils_CVE-2021-41269_9.1.5,success,8,3.5.0,,False,vul,
+jmrozanec__cron-utils_CVE-2021-41269_9.1.5,success,17,3.5.0,,False,fix,
 jstachio__jstachio_CVE-2023-33962_1.0.0,success,17,3.5.0,,False
 hibernate__hibernate-validator_CVE-2019-10219_6.0.17.Final,success,17,3.5.0,,False
 spring-projects__spring-framework_CVE-2022-22965_5.2.19.RELEASE,success,8,,,True
