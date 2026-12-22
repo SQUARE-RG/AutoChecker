@@ -61,6 +61,9 @@ def location_points(sarif, source_root):
                         'line': physical.get('region', {}).get('startLine')}
 
 
+_SYNTHETIC_INITIALIZERS = frozenset({'<clinit>', '<obinit>'})
+
+
 def enclosing(point, methods):
     if point['line'] is None:
         raise ValueError('Function evaluation requires a physical location line')
@@ -68,10 +71,28 @@ def enclosing(point, methods):
                   m['start_line'] <= point['line'] <= m['end_line']]
     if not candidates:
         return None  # Class/field locations legitimately have no enclosing callable.
-    candidates.sort(key=lambda m: m['end_line'] - m['start_line'])
-    if len(candidates) > 1 and candidates[0]['start_line'] == candidates[1]['start_line'] and candidates[0]['end_line'] == candidates[1]['end_line']:
+    candidates.sort(key=lambda m: (m['end_line'] - m['start_line'], m['start_line'], m['end_line']))
+    idx = 0
+    while idx < len(candidates):
+        span = (candidates[idx]['start_line'], candidates[idx]['end_line'])
+        tied = []
+        while idx < len(candidates) and (candidates[idx]['start_line'], candidates[idx]['end_line']) == span:
+            tied.append(candidates[idx])
+            idx += 1
+        if len(tied) == 1:
+            return tied[0]
+        # Prefer real callables over compiler-synthesized <clinit>/<obinit> anchored at class headers.
+        non_synth = [m for m in tied if m.get('method') not in _SYNTHETIC_INITIALIZERS]
+        if len(non_synth) == 1:
+            return non_synth[0]
+        if not non_synth:
+            # All tied callables at this span are synthetic initializers; continue to any outer callable (or None).
+            continue
+        # If multiple anonymous/lambda callables share one line (e.g., nested lambdas), fall back to outer callable.
+        if all(not (m.get('class_name') or '') for m in non_synth):
+            continue
         raise ValueError('Ambiguous enclosing callable')
-    return candidates[0]
+    return None
 
 
 def method_key(row):

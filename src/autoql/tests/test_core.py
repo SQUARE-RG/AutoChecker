@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -185,6 +186,40 @@ class EvaluationTests(unittest.TestCase):
         # Only a tiny slice deleted -> conservatively false
         self.assertFalse(_target_deleted_in_patch(target, {151, 152, 153}))
 
+    def test_enclosing_handles_synthetic_initializers_and_nested_lambdas(self):
+        # 1. <clinit> + <obinit> on top-level class declaration line -> None (no crash)
+        methods = [
+            {'file': 'Reader.java', 'class_name': 'Reader', 'method': '<clinit>', 'signature': '<clinit>()', 'start_line': 58, 'end_line': 58},
+            {'file': 'Reader.java', 'class_name': 'Reader', 'method': '<obinit>', 'signature': '<obinit>()', 'start_line': 58, 'end_line': 58},
+            {'file': 'Reader.java', 'class_name': 'Reader', 'method': 'buildInputs', 'signature': 'buildInputs(String)', 'start_line': 155, 'end_line': 179},
+        ]
+        self.assertIsNone(enclosing({'file': 'Reader.java', 'line': 58}, methods))
+        self.assertEqual(enclosing({'file': 'Reader.java', 'line': 160}, methods)['method'], 'buildInputs')
+
+        # 2. <clinit> + <obinit> + default constructor on class header line -> constructor wins
+        with_ctor = [
+            {'file': 'Mgr.java', 'class_name': 'Mgr', 'method': '<clinit>', 'signature': '<clinit>()', 'start_line': 34, 'end_line': 34},
+            {'file': 'Mgr.java', 'class_name': 'Mgr', 'method': '<obinit>', 'signature': '<obinit>()', 'start_line': 34, 'end_line': 34},
+            {'file': 'Mgr.java', 'class_name': 'Mgr', 'method': 'Mgr', 'signature': 'Mgr()', 'start_line': 34, 'end_line': 34},
+        ]
+        self.assertEqual(enclosing({'file': 'Mgr.java', 'line': 34}, with_ctor)['method'], 'Mgr')
+
+        # 3. Nested single-line anonymous lambdas inside a named method -> resolves to outer named method
+        nested_lambdas = [
+            {'file': 'Solr.java', 'class_name': 'Solr', 'method': 'search', 'signature': 'search()', 'start_line': 1020, 'end_line': 1070},
+            {'file': 'Solr.java', 'class_name': '', 'method': 'accept', 'signature': 'accept(Object)', 'start_line': 1048, 'end_line': 1048},
+            {'file': 'Solr.java', 'class_name': '', 'method': 'accept', 'signature': 'accept(Collection)', 'start_line': 1048, 'end_line': 1048},
+        ]
+        self.assertEqual(enclosing({'file': 'Solr.java', 'line': 1048}, nested_lambdas)['method'], 'search')
+
+        # 4. Two genuinely distinct named methods on the exact same line -> still raises ValueError
+        ambiguous = [
+            {'file': 'A.java', 'class_name': 'A', 'method': 'foo', 'signature': 'foo()', 'start_line': 10, 'end_line': 10},
+            {'file': 'A.java', 'class_name': 'A', 'method': 'bar', 'signature': 'bar()', 'start_line': 10, 'end_line': 10},
+        ]
+        with self.assertRaisesRegex(ValueError, 'Ambiguous enclosing callable'):
+            enclosing({'file': 'A.java', 'line': 10}, ambiguous)
+
 
 class InputTemplateTests(unittest.TestCase):
     def test_select_project_by_cve_or_commit(self):
@@ -286,8 +321,16 @@ class InputTemplateTests(unittest.TestCase):
         query = '/** @kind problem */\nimport java\nfrom Method m where m.fromSource() select m, "Test"'
         self.assertEqual(extract_query('query_code:\n```query\n' + query + '\n```').strip(), query)
         self.assertEqual(extract_query('```ql\n' + query + '\n```').strip(), query)
+        # Tolerates unclosed trailing ```query fence when query body is complete
+        self.assertEqual(extract_query('```query\n' + query).strip(), query)
+        # Tolerates short diagnostic snippet in prose alongside one complete query block
+        diag = 'Diagnosis:\n```ql\nfrom Expr e\n```\n\nFixed query:\n```query\n' + query + '\n```'
+        self.assertEqual(extract_query(diag).strip(), query)
+        # Rejects ambiguous two complete queries, incomplete unclosed blocks, and placeholders
         with self.assertRaises(ValueError):
             extract_query('```ql\n' + query + '\n```\n```ql\n' + query + '\n```')
+        with self.assertRaises(ValueError):
+            extract_query('```query\n/** @kind problem */\nimport java\nfrom Method m')
         with self.assertRaises(ValueError):
             extract_query('query_code: ```query {{model.sources}} ```')
         with self.assertRaises(ValueError):
@@ -300,6 +343,14 @@ class InputTemplateTests(unittest.TestCase):
                 safe_relative(path)
         with self.assertRaises(ValueError):
             load_task('short-sha', Path('.'), Path('unused'))
+
+    def test_command_decodes_non_utf8_stdout_with_replacement(self):
+        from autoql.runtime import command
+        out = command([
+            sys.executable, '-c',
+            'import sys; sys.stdout.buffer.write(b"ok\\xc3\\x28end")',
+        ])
+        self.assertEqual(out, 'ok\ufffd(end')
 
 
 if __name__ == '__main__':

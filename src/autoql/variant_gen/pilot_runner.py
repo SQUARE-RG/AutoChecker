@@ -16,7 +16,7 @@ from autoql.analysis_agent.vulnerability_metadata import load_vulnerability_meta
 from autoql.llm import StreamingLLM
 from autoql.query_agent.codeql import CodeQL
 from autoql.query_agent.evaluator import Evaluator
-from autoql.runtime import Limits, write_json, write_text
+from autoql.runtime import Limits, compute_deadline, write_json, write_text
 
 from .historical_runner import _stage_query_in_pack
 from .schemas import STATUS_SEED_BUILD_FAILED, make_not_evaluated_four_dim
@@ -109,7 +109,7 @@ def run_pilot_case(
         write_json(case_out / 'pilot_case_report.json', record)
         return record
 
-    deadline = time.time() + limits.task_wall_timeout_seconds
+    deadline = compute_deadline(limits.task_wall_timeout_seconds)
     llm = None
     try:
         llm = StreamingLLM(repo_root, case_out, limits, deadline)

@@ -20,7 +20,7 @@ Repository tools include `ls`, `glob`, `grep`, and `read_file`.
 ## Task
 ### Step 1 — Triage the patch
 
-Inspect the commit message and /input/patch.diff. Identify the smallest coherent set of changes that implements the security repair, excluding unrelated tests, refactoring, formatting, and other non-security changes. Include multiple hunks when they jointly form the repair.
+Inspect the commit message, the provided patch file index, and the relevant `[src]` section(s) of `/input/patch.diff` (jump directly via `read_file(file_path="/input/patch.diff", offset=..., limit=...)` rather than paginating sequentially through unrelated `[doc/build]` or `[test]` sections). Identify the smallest coherent set of changes that implements the security repair, excluding unrelated tests, refactoring, formatting, and other non-security changes. Include multiple hunks when they jointly form the repair.
 
 ### Step 2 — Reconstruct the complete vulnerability root-cause chain
 
@@ -28,6 +28,10 @@ Starting from the relevant buggy and fixed changes in `/input/patch.diff`, trace
 - Do not stop at the patched lines alone; inspect `/buggy` to trace every essential link from trigger, public entry point, or default configuration -> intermediate state, propagation, dispatch, or collaborator logic -> the vulnerable operation where the security invariant is violated, and the supported security consequence.
 - Do not force the mechanism into a rigid source-to-sink template; follow the control flow, data flow, state, authorization, validation, lifetime, ordering, configuration, inheritance, or other relationships actually evidenced by the code.
 - Determine precisely how the `/fixed` revision restores the security invariant (for example, added checks, safer types/operations, updated configuration/registration, or deletion of unsafe code).
+- **Exploration discipline (stay focused and fast)**:
+  - `read_file` on `/buggy`, `/fixed`, and `/input` displays exact 1-based line numbers (`76 | ...`) on every line — note `start_line` and `end_line` directly from your first read, and do NOT re-read the same file ranges or run `grep` merely to verify line numbers.
+  - Do NOT browse `src/test/` directories unless the main source code leaves the public entry completely unclear (and even then inspect at most one test method).
+  - Do NOT drill into generic utility internals (e.g., string-cleaning helpers) once the main causal chain is clear. Usually 3–8 concise evidence items are sufficient; converge and submit promptly.
 
 ### Step 3 — Select focused evidence snippets and build the AnalysisBrief
 

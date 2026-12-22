@@ -1,35 +1,35 @@
-# AutoQL · ISSTA 2027
+### 论文进度（目标：ISSTA 2027，严格 $\le 18$ 页正文，参考文献不限）
 
-## 本地编译
+| 章节 | 文件 | 简称 | 建议篇幅 | 实验结果无关部分 | 实验结果相关部分 |
+| --- | --- | --- | :---: | --- | --- |
+| 0 | `main.tex` + `abstract.tex` | Title + Abstract + CCS/Keywords | ~0.4 页 | ✅Ready（格式已对齐 `acmart` v2.22） | 🗂️Queued（待实验数据定稿后补齐） |
+| 1 | `introduction.tex` | Introduction | ~1.6 页 | ✅Ready（末期需与第 4 章术语对齐） | 🗂️Queued（待补实验结论段） |
+| 2 | `background.tex` | Motivating Example | ~2.0 页 | ✅Ready（示例图 🕛Scheduled 人工重画，需适当压缩占页） | / |
+| 3 | `strategies.tex` | Problem Formalization & Principled Variant Strategies | ~3.5 页 | ✅Ready（后续需配合 18 页上限做紧凑排版） | / |
+| 4 | `approach.tex` | The AutoQL Framework | ~3.5 页 | 📝In Progress（4.1–4.3 已修改，待审校 4.4） | / |
+| 5 | `experimental_design.tex` | Experimental Design | ~1.5 页 | 🗂️Queued（待敲定数据集筛选准则、RQ1–RQ4、Baselines、指标） | / |
+| 6 | `results.tex` | Results | ~3.5 页 | / | 🧪Blocked（等待全量实验、消融、变体人工抽检结果） |
+| 7 | `threats_to_validity.tex` | Discussion & Threats to Validity | ~0.8 页 | 🕛Scheduled（含适用边界与失效归因讨论） | 🧪Blocked（结合实验失败案例补充） |
+| 8 | `related_work.tex` | Related Work | ~0.8 页 | 🕛Scheduled（规则合成 / LLM 漏洞分析 / 变体与蜕变测试） | / |
+| 9 | `conclusion.tex` + `data_availability.tex` | Conclusion & Data Availability | ~0.4 页 | 🕛Scheduled（保守计入 18 页内） | 🧪Blocked（待补核心结论数字与匿名 Artifact 链接） |
 
-在仓库根目录运行以下命令。
+*(注：第 5、6 章后续也可视内容紧凑度考虑合并为 `Section 5: Evaluation`。当前前四章已占约 14.5 页，后续需整体瘦身至 11 页以内，以严格满足 ISSTA 2027 18 页上限。)*
 
-```sh
-cd autoql_issta27
-latexmk
-```
+### Pipeline 开发进度
+- RQ 以及实验细节设计：📝In Progress
+- 全量批量实验运行：📝In Progress
 
-PDF 输出到 `build/main.pdf`。使用 `latexmk -pvc` 持续编译，使用 `latexmk -C` 清理产物。项目使用 pdfLaTeX、BibTeX 和下载模板中的 ACM `acmart` v2.22。写作初期的空文献库会产生空参考文献提示，添加首条引用后会消失。
+### 图例
+- **✅Ready**：人工核查完成，可审阅
+- **📝In Progress**：正在修改中...
+- **🗂️Queued**：已计划修改，完成当前任务后进行
+- **🧪Blocked**：等待实验结果出来再写
+- **🕛Scheduled**：等之后再写
+- **/**：无需此部分
 
-## 文件结构
-
-| 路径 | 用途 |
-| --- | --- |
-| `main.tex` | 标题、匿名审稿设置与章节顺序 |
-| `sections/` | 摘要、引言、背景与动机、方法、实验设计、结果、有效性威胁、相关工作、结论和数据可用性声明 |
-| `sections/appendix.tex` | 可选附录，在 `main.tex` 中启用 |
-| `figures/` | 图文件，可用 `\includegraphics{filename}` 引用 |
-| `tables/` | 可拆分到独立文件的表格，可用 `\input{tables/filename}` 引用 |
-| `references.bib` | BibTeX 文献库 |
-| `acmart.cls`、`ACM-Reference-Format.bst`、`LICENSE-acmart` | ACM 类文件、参考文献样式和许可证 |
-
-目前的标题、摘要和章节内容是写作起点。章节内的 LaTeX 注释可作为写作提纲。
-
-## 投稿格式
-
-- 使用 `\documentclass[acmsmall,screen,review,anonymous]{acmart}`，单栏、双匿名审稿。
-- 正文、图表和附录合计最多 18 页。`Data Availability` 和参考文献不计入页数，参考文献页数不限。
-- 将 `Data Availability` 放在参考文献前，说明支撑结论的数据和生成证据的工具如何获取，并提供匿名材料或解释无法提供的原因。
-- 摘要截止为 2027 年 1 月 8 日，全文截止为 2027 年 1 月 11 日，均为 AoE（UTC−12）。
-
-[ISSTA 2027 Research Papers 官方征稿页](https://conf.researchr.org/track/issta-2027/issta-2027-research-papers)
+### 提交前检查（Submit Blockers）
+- **18 页硬上限**：正文、所有图表、附录及 `Data Availability` 合计严格 $\le 18$ 页（仅参考文献不计页数），避免 Desk Reject
+- **匿名与格式合规**：保持 `\documentclass[acmsmall,screen,review,anonymous]{acmart}`，检查正文、图、代码及 Artifact 链接无身份泄露；核实 CCS Concepts（以 `dl.acm.org/ccs/ccs.cfm` 为准）与 Keywords
+- **参考文献**：务必由用户人工整理核对（消除空引用与格式错误）
+- **术语与缩写一致**：全篇统一术语（如 `Seed Extraction`、`Variant Verification`、`security API catalog`），所有缩写首次出现时展开全称
+- **数据与精度一致**：Abstract、Introduction、Results 多处出现的数字保持完全一致，小数位数统一

@@ -277,7 +277,12 @@ class GeneralizationStopPointTests(unittest.TestCase):
                         'repair_feedback': f'Score {s}/6, keep improving',
                     }
 
-            gen_limits = Limits(max_semantic_repairs=5, max_query_attempts=9)
+            gen_limits = Limits(
+                max_semantic_repairs=5,
+                max_query_attempts=9,
+                generalization_max_semantic_repairs=5,
+                generalization_max_query_attempts=9,
+            )
             llm = FakeLLM([_make_query_response(f'c{i}') for i in range(1, 7)])
             state = run_query(
                 task,
@@ -312,7 +317,12 @@ class GeneralizationStopPointTests(unittest.TestCase):
                 def evaluate_candidate(self, **kwargs):
                     raise AssertionError('Gate must not run if original repo failed')
 
-            gen_limits = Limits(max_semantic_repairs=5, max_query_attempts=9)
+            gen_limits = Limits(
+                max_semantic_repairs=5,
+                max_query_attempts=9,
+                generalization_max_semantic_repairs=5,
+                generalization_max_query_attempts=9,
+            )
             llm = FakeLLM([_make_query_response(f'f{i}') for i in range(1, 7)])
             state = run_query(
                 task,
@@ -369,6 +379,78 @@ class GeneralizationStopPointTests(unittest.TestCase):
             self.assertEqual(state['final_status'], 'query_verified')
             self.assertEqual(state['stop_reason'], 'compile_budget_exhausted_fallback')
             self.assertIn('Hit-c1', (root / 'final.ql').read_text(encoding='utf-8'))
+
+    def test_independent_stage1_and_stage2_budgets_and_llm_phases(self):
+        # Stage 1 uses ALL 3 compile repairs + 1 semantic repair (5 candidates) to produce Q0.
+        # Stage 2 must STILL have its own fresh compile (3) and semantic (4) budgets and use
+        # the separate 'query_generalization' LLM phase!
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='a' * 40, fix_commit='b' * 40,
+                cve_id='CVE-TEST-2STAGE', buggy_db_path='old', fixed_db_path='new',
+            )
+            # Attempts 1,2,3 fail compile in Stage 1; attempt 4 compiles but fails orig repo;
+            # attempt 5 compiles & passes orig repo (Q0!) -> transitions to Stage 2!
+            # Stage 2: attempt 6 fails compile (uses Stage 2 compile_repair #1),
+            # attempt 7 compiles & passes all variants!
+            orig_evals = iter([
+                {'verified': False, 'fixed_target_status': 'disappeared', 'buggy': {'hit_function': False, 'num_results': 0}, 'fixed': {'num_results': 0}},
+                {'verified': True},
+                {'verified': True},
+            ])
+            gate_scores = iter([(2, False), (5, True)])
+
+            class TwoStageGate:
+                def evaluate_candidate(self, **kwargs):
+                    score, done = next(gate_scores)
+                    return {
+                        'status': STATUS_ANCHOR_ALIGNED,
+                        'anchor_aligned': True,
+                        'seed_alignment': {'status': STATUS_ANCHOR_ALIGNED},
+                        'seed_lock': {'locked': True, 'seed_version': 'v1'},
+                        'variant_suite_lock': {'locked': True, 'seed_version': 'v1'},
+                        'variant_generation': {'entered': True},
+                        'four_dim_evaluation': {'status': 'evaluated', 'dimensions': {}},
+                        'passed_variants': score,
+                        'total_applicable_variants': 5,
+                        'all_variants_passed': done,
+                        'request_semantic_repair': not done,
+                        'repair_feedback': '' if done else 'Generalize sink.',
+                    }
+
+            llm = FakeLLM([_make_query_response(f'c{i}') for i in range(1, 8)])
+            limits = Limits()
+            self.assertEqual(
+                (limits.max_compile_repairs, limits.max_semantic_repairs, limits.max_query_attempts, limits.max_query_model_calls),
+                (3, 3, 7, 70),
+            )
+            self.assertEqual(
+                (limits.generalization_max_compile_repairs, limits.generalization_max_semantic_repairs, limits.generalization_max_query_attempts, limits.generalization_max_query_model_calls),
+                (3, 4, 7, 70),
+            )
+            state = run_query(
+                task,
+                {'vulnerability_summary': 'Test', 'evidence': []},
+                llm,
+                RetrievalContext(root, limits),
+                self._make_compiler(root, fail_attempts={1, 2, 3, 6}),
+                SimpleNamespace(evaluate=lambda *a: next(orig_evals), granularity='function'),
+                limits,
+                variant_gate=TwoStageGate(),
+            )
+            self.assertEqual(state['final_status'], 'query_verified')
+            self.assertEqual(state['stop_reason'], 'all_variants_passed')
+            self.assertEqual(state['q0_candidate'], 5)
+            self.assertEqual(state['candidate_count'], 7)
+            self.assertEqual(state['gen_attempts'], 2)
+            self.assertEqual(state['gen_semantic_repairs'], 1)
+            self.assertEqual(state['gen_compile_repairs'], 1)
+            self.assertIn('Hit-c5', (root / 'target_only_verified.ql').read_text(encoding='utf-8'))
+            self.assertIn('Hit-c7', (root / 'final.ql').read_text(encoding='utf-8'))
+            phases = [entry[0] for entry in llm.seen]
+            self.assertEqual(phases[:5], ['query'] * 5)
+            self.assertEqual(phases[5:], ['query_generalization'] * 2)
 
     def test_gate_router_regen_seed_then_locks_seed_and_variant_suite_once(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -23,7 +23,7 @@ from autoql.query_agent.prompt_renderer import (
     render,
 )
 from autoql.query_agent.tools import RetrievalContext
-from autoql.runtime import Limits
+from autoql.runtime import Limits, compute_deadline, remaining
 from autoql.variant_gen.mad_index import (
     build_mad_hints_for_seed,
     build_mad_index,
@@ -159,6 +159,127 @@ class JdkJarFilteringTests(unittest.TestCase):
                 max_bytecode_major=61,
             )
             self.assertEqual(picked_future_on_17, str(jar17_only))
+
+    def test_pick_best_jar_prefers_newer_compatible_api_versions_and_matching_group(self):
+        servlet_candidates = [
+            '/root/.m2/repository/javax/servlet/servlet-api/2.5/servlet-api-2.5.jar',
+            '/root/.m2/repository/javax/servlet/javax.servlet-api/3.1.0/javax.servlet-api-3.1.0.jar',
+            '/root/.m2/repository/javax/servlet/javax.servlet-api/4.0.1/javax.servlet-api-4.0.1.jar',
+            '/root/.m2/repository/org/mortbay/jetty/servlet-api-2.5/6.1.14/servlet-api-2.5-6.1.14.jar',
+            '/root/.m2/repository/org/eclipse/jetty/toolchain/jetty-servlet-api/4.0.6/jetty-servlet-api-4.0.6.jar',
+        ]
+        majors = {
+            servlet_candidates[0]: 49,
+            servlet_candidates[1]: 51,
+            servlet_candidates[2]: 52,
+            servlet_candidates[3]: 48,
+            servlet_candidates[4]: 55,  # JDK 11 only
+        }
+        picked_servlet = _pick_best_jar(
+            servlet_candidates,
+            preferred_tokens={'spark'},
+            qname='javax.servlet.http.HttpServletRequest',
+            jar_majors=majors,
+            max_bytecode_major=52,
+        )
+        self.assertEqual(picked_servlet, servlet_candidates[2])
+
+        # Multi-digit newer version beats shorter older version (2.18.3 > 2.3.1)
+        jackson_candidates = [
+            '/root/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.3.1/jackson-databind-2.3.1.jar',
+            '/root/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.18.3/jackson-databind-2.18.3.jar',
+            '/root/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.19.0-RC1/jackson-databind-2.19.0-RC1.jar',
+        ]
+        picked_jackson = _pick_best_jar(
+            jackson_candidates,
+            preferred_tokens=set(),
+            qname='com.fasterxml.jackson.databind.ObjectMapper',
+        )
+        self.assertEqual(picked_jackson, jackson_candidates[1])
+
+        # Exact artifact match commons-logging 1.3.5 beats legacy commons-logging-api 1.1
+        jcl_candidates = [
+            '/root/.m2/repository/commons-logging/commons-logging-api/1.1/commons-logging-api-1.1.jar',
+            '/root/.m2/repository/commons-logging/commons-logging/1.3.5/commons-logging-1.3.5.jar',
+        ]
+        picked_jcl = _pick_best_jar(
+            jcl_candidates,
+            preferred_tokens=set(),
+            qname='org.apache.commons.logging.Log',
+        )
+        self.assertEqual(picked_jcl, jcl_candidates[1])
+
+    def test_worktree_declared_versions_and_repo_maven_classpath_priority(self):
+        from autoql.variant_gen.seed_extractor import (
+            _assemble_side_classpath,
+            extract_worktree_declared_versions,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp) / 'repo'
+            wt.mkdir()
+            (wt / 'pom.xml').write_text(
+                """<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <properties>
+    <snakeyaml.version>1.29</snakeyaml.version>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>${snakeyaml.version}</version>
+    </dependency>
+  </dependencies>
+</project>
+""",
+                encoding='utf-8',
+            )
+            (wt / 'build.gradle').write_text(
+                'dependencies { implementation "org.slf4j:slf4j-api:1.7.13" }\n',
+                encoding='utf-8',
+            )
+            declared = extract_worktree_declared_versions(wt)
+            self.assertEqual(declared.get('snakeyaml'), {'1.29'})
+            self.assertEqual(declared.get('slf4j-api'), {'1.7.13'})
+
+            # Declared 1.29 beats breaking major 2.3 (exact match); if 1.29 is absent,
+            # same-major 1.30 still beats breaking major 2.3!
+            yaml_cands = [
+                '/root/.m2/repository/org/yaml/snakeyaml/1.29/snakeyaml-1.29.jar',
+                '/root/.m2/repository/org/yaml/snakeyaml/1.30/snakeyaml-1.30.jar',
+                '/root/.m2/repository/org/yaml/snakeyaml/2.3/snakeyaml-2.3.jar',
+            ]
+            self.assertEqual(
+                _pick_best_jar(yaml_cands, set(), qname='org.yaml.snakeyaml.Yaml', preferred_versions=declared),
+                yaml_cands[0],
+            )
+            self.assertEqual(
+                _pick_best_jar(yaml_cands[1:], set(), qname='org.yaml.snakeyaml.Yaml', preferred_versions=declared),
+                yaml_cands[1],
+            )
+            # Without repo declaration (e.g. V2 variant introducing a new library), newest compatible wins
+            self.assertEqual(
+                _pick_best_jar(yaml_cands, set(), qname='org.yaml.snakeyaml.Yaml'),
+                yaml_cands[2],
+            )
+
+            # Precomputed exact Maven classpath takes precedence over global jar_index
+            exact_jar = '/root/.m2/repository/org/yaml/snakeyaml/1.26/snakeyaml-1.26.jar'
+            cp, rep = _assemble_side_classpath(
+                side='buggy',
+                worktree=None,
+                external_types=['org.yaml.snakeyaml.Yaml'],
+                jar_index={'org.yaml.snakeyaml.Yaml': yaml_cands},
+                jdk_major=8,
+                preferred_tokens=set(),
+                precomputed_worktree=([], [], {}),
+                precomputed_extra={},
+                precomputed_repo_deps=({'org.yaml.snakeyaml.Yaml': [exact_jar]}, {}),
+                preferred_versions={},
+            )
+            self.assertIn(exact_jar, cp)
+            self.assertEqual(rep['exact_worktree'][0]['source_kind'], 'repo_maven_classpath')
+            self.assertEqual(rep['heuristic_cache_jar'], [])
 
 
 class MadIndexAndSourceRegimeTests(unittest.TestCase):
@@ -1247,8 +1368,12 @@ class GuardPromptAndGraphV2Tests(unittest.TestCase):
             self.assertEqual(final['best_query']['candidate'], 3)
             self.assertIn('Original Repository Alert Explosion Guard', (root / 'attempts' / '2' / 'variant_feedback.txt').read_text(encoding='utf-8'))
 
-    def test_timeout_expired_recovers_best_query_and_default_wall_timeout_is_3600(self):
-        self.assertEqual(Limits().generalization_task_wall_timeout_seconds, 3600)
+    def test_timeout_expired_recovers_best_query_and_wall_timeout_disabled_by_default(self):
+        self.assertEqual(Limits().task_wall_timeout_seconds, 0)
+        self.assertEqual(Limits().generalization_task_wall_timeout_seconds, 0)
+        self.assertIsNone(compute_deadline(0))
+        self.assertIsNone(compute_deadline(None))
+        self.assertEqual(remaining(None, 300), 300.0)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             task = SimpleNamespace(
@@ -1371,6 +1496,32 @@ class OrchestratorAndCliV2WiringTests(unittest.TestCase):
         self.assertIn("--variant-mode", src)
         self.assertIn("choices=('v1', 'v2')", src)
         self.assertIn("default='v1'", src)
+
+    def test_seed_policy_grants_fresh_budget_slice_on_semantic_regeneration(self):
+        from autoql.variant_gen.seed_agent import SeedPolicy
+        from autoql.runtime import BudgetExceeded
+
+        with tempfile.TemporaryDirectory() as tmp:
+            limits = Limits(seed_max_model_calls=25, seed_max_tool_calls=60, seed_semantic_max_regens=2)
+            llm = SimpleNamespace(counts={'seed': 25}, deadline=None)
+            verifier = SimpleNamespace(last_passed_sha256=None, current_source_sha256=lambda: 'sha1')
+            policy = SeedPolicy(llm, limits, Path(tmp), verifier, {'evidence': []})
+
+            # Before start_invocation(), used_models == 25 hits the per-invocation cap
+            req = SimpleNamespace(
+                tools=[SimpleNamespace(name='read_file'), SimpleNamespace(name='SeedBuildSummary')],
+                messages=[],
+                override=lambda **kw: kw,
+            )
+            with self.assertRaises(BudgetExceeded):
+                policy.wrap_model_call(req, lambda r: r)
+
+            # After start_invocation() (as called by SeedAgent.regenerate()), a fresh 25-call slice starts
+            policy.tool_calls = 58
+            policy.start_invocation()
+            out = policy.wrap_model_call(req, lambda r: r)
+            self.assertEqual(policy.tool_calls, 0)
+            self.assertIn('25 model calls, 60 tool calls remain', out['messages'][-1].content)
 
 
 if __name__ == '__main__':

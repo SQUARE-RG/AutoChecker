@@ -7,7 +7,8 @@ import unittest
 
 from pydantic import ValidationError
 
-from autoql.analysis_agent.agent import AnalysisAgent, ReadOnlySourceBackend
+from autoql.analysis_agent.agent import AnalysisAgent, AnalysisPolicy, ReadOnlySourceBackend
+from autoql.runtime import Limits
 from autoql.analysis_agent.evidence_registry import EvidenceRegistry
 from autoql.analysis_agent.prompts import explorer_system_prompt
 from autoql.analysis_agent.schemas import AnalysisBrief
@@ -250,6 +251,93 @@ class AnalysisTests(unittest.TestCase):
 
             with self.assertRaises(VulnerabilityMetadataError):
                 canonical_cwe_id('not-a-cwe')
+
+    def test_analysis_policy_blocks_exploration_tools_in_closing_phase(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            limits = Limits(analysis_max_model_calls=30, analysis_max_tool_calls=60)
+            llm = SimpleNamespace(counts={'analysis': 28}, deadline=time.time() + 60)
+            policy = AnalysisPolicy(llm, limits, tmp)
+
+            grep_tool = SimpleNamespace(name='grep')
+            brief_tool = SimpleNamespace(name='AnalysisBrief')
+            captured = {}
+
+            class FakeRequest:
+                tools = [grep_tool, brief_tool]
+                messages = [HumanMessage(content='start')]
+
+                def override(self, **kwargs):
+                    captured.update(kwargs)
+                    return self
+
+            policy.wrap_model_call(FakeRequest(), lambda req: 'ok')
+            # At left == 2 (counts == 28), only AnalysisBrief should remain bound
+            self.assertEqual([t.name for t in captured['tools']], ['AnalysisBrief'])
+            self.assertIn('FINAL SUBMISSION PHASE', captured['messages'][-1].content)
+
+            # Even if the model hallucinates a grep tool call when left_after == 1, _tool_call blocks it
+            llm.counts['analysis'] = 29
+            executed = []
+            msg = policy._tool_call(
+                SimpleNamespace(tool_call={'name': 'grep', 'args': {'pattern': 'x'}, 'id': 'c1'}),
+                lambda req: executed.append(req) or 'ran',
+            )
+            self.assertEqual(executed, [])
+            self.assertIn('disabled', msg.content.lower())
+
+            # AnalysisBrief itself must still be permitted even if tool_calls reached the limit
+            policy.calls = 60
+            res = policy._tool_call(
+                SimpleNamespace(tool_call={'name': 'AnalysisBrief', 'args': {}, 'id': 'c2'}),
+                lambda req: executed.append('brief') or 'submitted',
+            )
+            self.assertEqual(executed, ['brief'])
+            self.assertEqual(res, 'submitted')
+
+    def test_numbered_ro_reads_and_patch_diff_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'buggy' / 'src').mkdir(parents=True)
+            (root / 'work').mkdir(parents=True)
+            (root / 'input').mkdir(parents=True)
+            (root / 'buggy' / 'src' / 'A.java').write_text('l1\nl2\nl3\nl4\n', encoding='utf-8')
+            (root / 'work' / 'note.txt').write_text('w1\nw2\n', encoding='utf-8')
+            (root / 'input' / 'patch.diff').write_text(
+                'diff --git a/README.md b/README.md\n'
+                '--- a/README.md\n'
+                '+++ b/README.md\n'
+                '-old\n'
+                '+new\n'
+                'diff --git a/src/main/java/Foo.java b/src/main/java/Foo.java\n'
+                '--- a/src/main/java/Foo.java\n'
+                '+++ b/src/main/java/Foo.java\n'
+                '+check(x);\n'
+                '+return;\n'
+                'diff --git a/src/test/java/FooTest.java b/src/test/java/FooTest.java\n'
+                '+assertTrue(true);\n',
+                encoding='utf-8',
+            )
+
+            be_num = ReadOnlySourceBackend(root_dir=tmp, virtual_mode=True, number_ro_lines=True)
+            ro_res = be_num.read('/buggy/src/A.java', offset=1, limit=2)
+            self.assertEqual(ro_res.file_data['content'], '2 | l2\n3 | l3\n')
+            # Writable /work files remain unnumbered
+            work_res = be_num.read('/work/note.txt', offset=0, limit=5)
+            self.assertEqual(work_res.file_data['content'], 'w1\nw2\n')
+            # Default number_ro_lines=False preserves raw output for subclasses
+            be_raw = ReadOnlySourceBackend(root_dir=tmp, virtual_mode=True)
+            raw_res = be_raw.read('/buggy/src/A.java', offset=1, limit=2)
+            self.assertEqual(raw_res.file_data['content'], 'l2\nl3\n')
+
+            agent = AnalysisAgent.__new__(AnalysisAgent)
+            agent.task = SimpleNamespace(fix_commit_message='Fix path check', workspace=tmp)
+            req = agent._initial_request('')
+            self.assertIn('## Patch file index (`/input/patch.diff`, 12 lines total)', req)
+            self.assertIn('[doc/build] README.md (+1/-1) — patch.diff lines 1-5 (offset=0, limit=5)', req)
+            self.assertIn('[src] src/main/java/Foo.java (+2/-0) — patch.diff lines 6-10 (offset=5, limit=5)', req)
+            self.assertIn('[test] src/test/java/FooTest.java (+1/-0) — patch.diff lines 11-12 (offset=10, limit=2)', req)
 
 
 if __name__ == '__main__':

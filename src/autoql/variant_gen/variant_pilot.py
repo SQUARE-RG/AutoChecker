@@ -11,7 +11,7 @@ from typing import Any
 
 from autoql.llm import StreamingLLM
 from autoql.query_agent.codeql import CodeQL
-from autoql.runtime import Limits, write_json, write_text
+from autoql.runtime import Limits, compute_deadline, write_json, write_text
 
 from .historical_runner import _stage_query_in_pack
 from .seed_extractor import prepare_seed_environment
@@ -107,7 +107,7 @@ def run_variant_case(
         'error': None,
     }
 
-    deadline = time.time() + limits.task_wall_timeout_seconds
+    deadline = compute_deadline(limits.task_wall_timeout_seconds)
     llm = None
     try:
         llm = StreamingLLM(repo_root, case_out, limits, deadline)

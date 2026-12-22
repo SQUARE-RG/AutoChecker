@@ -150,8 +150,15 @@ class SeedPolicy(AgentMiddleware):
             for e in spec.get('evidence', [])
         ]
         self.tool_calls = 0
+        self.invocation_model_start = 0
         self.supplements: list[dict[str, Any]] = []
         self.lock = threading.RLock()
+
+    def start_invocation(self) -> None:
+        """Reset per-invocation tool/model slice counters for initial run or semantic regeneration."""
+        counts = getattr(self.llm, 'counts', None)
+        self.invocation_model_start = int(counts.get('seed', 0)) if isinstance(counts, dict) else 0
+        self.tool_calls = 0
 
     def _record_context_supplement(self, tool_name: str, args: dict[str, Any]) -> None:
         if tool_name == 'read_file':
@@ -190,7 +197,11 @@ class SeedPolicy(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         write_json(self.variants_dir / 'seed_agent_messages.json', messages_to_dict(request.messages))
         tools = [t for t in request.tools if getattr(t, 'name', None) in self.ALLOWED]
-        used_models = self.llm.counts.get('seed', 0)
+        counts = getattr(self.llm, 'counts', None)
+        total_seed = int(counts.get('seed', 0)) if isinstance(counts, dict) else 0
+        used_models = max(0, total_seed - self.invocation_model_start)
+        if used_models >= self.limits.seed_max_model_calls:
+            raise BudgetExceeded('seed invocation model-call limit')
         left_models = self.limits.seed_max_model_calls - used_models
         left_tools = self.limits.seed_max_tool_calls - self.tool_calls
         passed_now = (
@@ -310,6 +321,7 @@ class SeedAgent:
         )
 
     def _invoke(self, user_prompt: str) -> dict[str, Any]:
+        self.policy.start_invocation()
         self.messages.append(HumanMessage(content=user_prompt))
         try:
             result = self.agent.invoke({'messages': self.messages}, {'recursion_limit': 128})

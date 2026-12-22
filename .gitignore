@@ -133,3 +133,4 @@ codeql-standard-libraries/
 doc/reports/
 .cache/
 autoql_issta27/build
+autoql_issta27/acmart-primary

@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
@@ -33,9 +34,11 @@ class FakeLLM:
         self.responses = iter(responses)
         self.calls = 0
         self.seen = []
+        self.seen_tools = []
     def call(self, messages, tools, phase):
         self.calls += 1
         self.seen.append(messages)
+        self.seen_tools.append([t.name for t in tools])
         return next(self.responses)
 
 
@@ -198,9 +201,10 @@ class GraphTests(unittest.TestCase):
     def test_parse_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             task = SimpleNamespace(output_dir=tmp)
+            limits = Limits(query_parse_retries=1)
             llm = FakeLLM([AIMessage(content='invalid'), AIMessage(content='invalid')])
             result = run_query(task, {'vulnerability_summary': 'Unsafe operation.', 'evidence': []}, llm,
-                RetrievalContext(Path(tmp), Limits()), None, None, Limits())
+                RetrievalContext(Path(tmp), limits), None, None, limits)
             self.assertEqual(result['final_status'], 'budget_exhausted')
             self.assertEqual(llm.calls, 2)
 
@@ -261,6 +265,290 @@ class GraphTests(unittest.TestCase):
             self.assertTrue(report.is_file())
             self.assertIn('Buggy database:', report.read_text())
             self.assertIn('QUERY GENERATION PHASE:\ncompile_repair', phases[2])
+
+    def test_write_query_and_edit_query_compile_repair_flow(self):
+        raw_v1 = (
+            '/**\n * @name Test\n * @kind problem\n * @id autoql/test\n */\n'
+            'import java\n'
+            'from Method m where m.badPred() select m, "Test"\n'
+        )
+        forbidden = (
+            '/**\n * @name Bad\n * @kind problem\n * @id autoql/bad\n */\n'
+            'import java\nimport semmle.code.java.security.ZipSlipQuery\n'
+            'from Method m select m, "Bad"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            class Compiler:
+                pack = root / 'ql'
+                calls = 0
+
+                def compile(self, path, attempt):
+                    self.calls += 1
+                    text = Path(path).read_text(encoding='utf-8')
+                    if 'badPred' in text:
+                        return {'returncode': 1, 'stderr': 'ERROR: badPred unresolved at line 7', 'stdout': ''}
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            llm = FakeLLM([
+                # Initial: first try forbidden import (rejected by write_query), then write valid v1
+                AIMessage(content='', tool_calls=[{'id': 't1', 'name': 'write_query', 'args': {'query_code': forbidden}}]),
+                AIMessage(content='', tool_calls=[{'id': 't2', 'name': 'write_query', 'args': {'query_code': raw_v1}}]),
+                AIMessage(content='SUBMIT'),
+                # compile_repair: inspect line 7 via read_query, patch via edit_query, reply SUBMIT
+                AIMessage(content='', tool_calls=[{'id': 't3', 'name': 'read_query', 'args': {'start_line': 5, 'end_line': 8}}]),
+                AIMessage(content='', tool_calls=[{'id': 't4', 'name': 'edit_query', 'args': {'old_string': 'm.badPred()', 'new_string': 'm.fromSource()'}}]),
+                AIMessage(content='SUBMIT'),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, Limits()), Compiler(),
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                Limits())
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(result['candidate_count'], 2)
+            self.assertEqual(result['compile_repairs'], 1)
+            self.assertIn('m.fromSource()', (root / 'final.ql').read_text(encoding='utf-8'))
+            self.assertNotIn('badPred', (root / 'final.ql').read_text(encoding='utf-8'))
+
+    def test_independent_parse_retry_after_retrieval_budget_exhausted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            class Compiler:
+                pack = root / 'ql'
+
+                def compile(self, *args):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            limits = Limits(
+                query_model_calls_per_attempt=2,
+                query_tool_calls_per_attempt=1,
+                query_parse_retries=1,
+            )
+            llm = FakeLLM([
+                # Call 1: consumes the 1 retrieval tool call
+                AIMessage(content='', tool_calls=[{'id': 'r1', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}}]),
+                # Call 2 (retrieval closed): emits malformed response
+                AIMessage(content='oops no fenced block'),
+                # Call 3 (independent parse retry): succeeds!
+                AIMessage(content=QUERY),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, limits), Compiler(),
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits)
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(llm.calls, 3)
+
+    def test_verify_timeout_without_best_query_enters_semantic_repair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            class SlowThenFastCompiler:
+                pack = root / 'ql'
+
+                def compile(self, *args):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, db, path, side, attempt):
+                    if attempt == 1:
+                        raise subprocess.TimeoutExpired(['codeql', 'database', 'analyze'], 300)
+                    return {'runs': []}, {'returncode': 0}
+
+            llm = FakeLLM([AIMessage(content=QUERY), AIMessage(content=QUERY)])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, Limits()), SlowThenFastCompiler(),
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}, granularity='function'),
+                Limits())
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(result['candidate_count'], 2)
+            self.assertEqual(result['semantic_repairs'], 1)
+            timeout_fb = root / 'attempts/1/timeout_feedback.txt'
+            self.assertTrue(timeout_fb.is_file())
+            self.assertIn('Query Execution Timeout', timeout_fb.read_text(encoding='utf-8'))
+            self.assertIn('Query Execution Timeout', llm.seen[1][1].content)
+
+    def test_raw_dsml_tool_markup_triggers_parse_retry_without_submitting_draft(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            bad_ql = QUERY.strip().removeprefix('```query').removesuffix('```').strip().replace(
+                'm.fromSource()', 'badPred()')
+
+            class CountingCompiler:
+                pack = root / 'ql'
+                compile_calls = 0
+
+                def compile(self, query_path, attempt):
+                    self.compile_calls += 1
+                    text = Path(query_path).read_text(encoding='utf-8')
+                    if 'badPred()' in text:
+                        return {'returncode': 1, 'stderr': 'ERROR: badPred unresolved', 'stdout': ''}
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            compiler = CountingCompiler()
+            llm = FakeLLM([
+                AIMessage(content='', tool_calls=[{
+                    'id': 'w1', 'name': 'write_query', 'args': {'query_code': bad_ql},
+                }]),
+                # Malformed DSML tool call emitted as plain text while draft_modified is True
+                AIMessage(
+                    content=(
+                        'I still need to fix badPred() before submitting.\n\n'
+                        '<｜｜DSML｜｜ calls>\n'
+                        '<｜｜DSML｜｜ invoke name="edit_query">\n'
+                        '<｜｜DSML｜｜ parameter name="old_string" string="true">badPred()</｜｜DSML｜｜ parameter>\n'
+                        '<｜｜DSML｜｜ parameter name="new_string" string="true">m.fromSource()</｜｜DSML｜｜ parameter>\n'
+                        '</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
+                    ),
+                ),
+                # On parse_retry, model issues a real structured edit_query call
+                AIMessage(content='', tool_calls=[{
+                    'id': 'e1', 'name': 'edit_query',
+                    'args': {'old_string': 'badPred()', 'new_string': 'm.fromSource()'},
+                }]),
+                AIMessage(content='SUBMIT'),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, Limits()), compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                Limits())
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(compiler.compile_calls, 1)
+            self.assertEqual(result['candidate_count'], 1)
+            self.assertEqual(result['compile_repairs'], 0)
+            self.assertIn('m.fromSource()', (root / 'final.ql').read_text(encoding='utf-8'))
+            self.assertNotIn('badPred()', (root / 'final.ql').read_text(encoding='utf-8'))
+
+    def test_last_attempt_call_keeps_draft_tools_and_submits_final_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            bad_ql = QUERY.strip().removeprefix('query_code:').strip().removeprefix('```query').removesuffix('```').strip().replace(
+                'm.fromSource()', 'badPred()')
+
+            class CountingCompiler:
+                pack = root / 'ql'
+                compile_calls = 0
+
+                def compile(self, query_path, attempt):
+                    self.compile_calls += 1
+                    text = Path(query_path).read_text(encoding='utf-8')
+                    if 'badPred()' in text:
+                        return {'returncode': 1, 'stderr': 'ERROR: badPred unresolved', 'stdout': ''}
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            limits = Limits(
+                query_model_calls_per_attempt=2,
+                query_tool_calls_per_attempt=1,
+                query_parse_retries=1,
+            )
+            compiler = CountingCompiler()
+            llm = FakeLLM([
+                # Call 1 (calls=0): retrieval
+                AIMessage(content='', tool_calls=[{'id': 'r1', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}}]),
+                # Call 2 (calls=1, retrieval closed): initial write_query with badPred()
+                AIMessage(content='', tool_calls=[{'id': 'w1', 'name': 'write_query', 'args': {'query_code': bad_ql}}]),
+                # Call 3 (calls=2, FINAL call == max_attempt_model_calls - 1): edit_query MUST still be available!
+                AIMessage(content='', tool_calls=[{'id': 'e1', 'name': 'edit_query', 'args': {'old_string': 'badPred()', 'new_string': 'm.fromSource()'}}]),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, limits), compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits)
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(compiler.compile_calls, 1)
+            self.assertIn('edit_query', llm.seen_tools[-1])
+            self.assertIn('write_query', llm.seen_tools[-1])
+            self.assertIn('m.fromSource()', (root / 'final.ql').read_text(encoding='utf-8'))
+
+    def test_dsml_at_exhausted_calls_falls_back_to_modified_draft_instead_of_aborting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            bad_ql = QUERY.strip().removeprefix('query_code:').strip().removeprefix('```query').removesuffix('```').strip().replace(
+                'm.fromSource()', 'badPred()')
+
+            class CountingCompiler:
+                pack = root / 'ql'
+                compile_calls = 0
+
+                def compile(self, query_path, attempt):
+                    self.compile_calls += 1
+                    text = Path(query_path).read_text(encoding='utf-8')
+                    if 'badPred()' in text:
+                        return {'returncode': 1, 'stderr': 'ERROR: badPred unresolved', 'stdout': ''}
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            limits = Limits(
+                query_model_calls_per_attempt=1,
+                query_tool_calls_per_attempt=1,
+                query_parse_retries=1,
+            )
+            compiler = CountingCompiler()
+            llm = FakeLLM([
+                # Attempt 1 Call 1 (calls=0): saves draft.ql with badPred()
+                AIMessage(content='', tool_calls=[{'id': 'w1', 'name': 'write_query', 'args': {'query_code': bad_ql}}]),
+                # Attempt 1 Call 2 (calls=1, FINAL call): model emits raw DSML instead of structured tool call
+                AIMessage(content='<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="edit_query"></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>'),
+                # Should NOT abort with budget_exhausted — should compile draft.ql and enter compile_repair!
+                AIMessage(content='', tool_calls=[{'id': 'e2', 'name': 'edit_query', 'args': {'old_string': 'badPred()', 'new_string': 'm.fromSource()'}}]),
+                AIMessage(content='SUBMIT'),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, limits), compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits)
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(compiler.compile_calls, 2)
+            self.assertEqual(result['compile_repairs'], 1)
+            self.assertIn('m.fromSource()', (root / 'final.ql').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

@@ -11,7 +11,7 @@ from typing import Any
 
 from autoql.query_agent.codeql import CodeQL
 from autoql.query_agent.evaluator import Evaluator
-from autoql.runtime import Limits, write_json, write_text
+from autoql.runtime import Limits, compute_deadline, write_json, write_text
 
 from .schemas import (
     STATUS_ANCHOR_ALIGNED,
@@ -148,7 +148,7 @@ def audit_historical_run(
 
     codeql = None
     if needs_codeql:
-        deadline = time.time() + limits.task_wall_timeout_seconds
+        deadline = compute_deadline(limits.task_wall_timeout_seconds)
         if codeql_factory is not None:
             codeql = codeql_factory(case_out, limits, deadline)
         else:

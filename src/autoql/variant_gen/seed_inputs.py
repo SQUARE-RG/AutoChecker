@@ -389,75 +389,95 @@ def _match_seed_file_priority(orig_file: str, seed_file: str) -> tuple[int, str]
     return None
 
 
-def _resolve_single_target(
-    target: dict[str, Any],
+def _group_targets_by_method(targets: list[dict[str, Any]]) -> list[tuple[tuple[str, str, str], list[dict[str, Any]]]]:
+    """Group original targets by (file, class_name, method) preserving first-seen order."""
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    order: list[tuple[str, str, str]] = []
+    for t in targets:
+        spec = (str(t.get('file') or ''), str(t.get('class_name') or ''), str(t.get('method') or ''))
+        if spec not in grouped:
+            grouped[spec] = []
+            order.append(spec)
+        grouped[spec].append(t)
+    return [(spec, grouped[spec]) for spec in order]
+
+
+def _resolve_method_group(
+    group_targets: list[dict[str, Any]],
     seed_methods: list[dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]]]:
-    """Resolve one original target callable inside a seed DB's extracted callables.
+) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
+    """Resolve one (file, class_name, method) ground-truth group onto seed callables.
 
-    Resolution order:
-    1. Matched file + class_name + exact signature
-    2. Matched file + class_name + normalized signature (ignoring param package prefixes)
-    3. Matched file + class_name + unique method name (fallback when exact signature misses)
-    4. Cross-file fallback by class_name + exact/normalized signature or unique method name
-       (when file path does not match standard suffixes)
+    Aligned with `Evaluator` and V2 `resolve_variant_target`: matches by
+    `(file, class_name, method)` and includes all same-name overloads in the
+    matched file (failing closed only on genuine multi-file ambiguity).
     """
-    def _match_pool(
-        pool: list[tuple[str, dict[str, Any]]],
-        method_fallback_kind: str,
-    ) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]]]:
-        # 1. Exact signature match
-        exact_sig = [(fk, r) for fk, r in pool if r.get('signature') == target.get('signature')]
-        if len(exact_sig) == 1:
-            fk, row = exact_sig[0]
-            return _mapped_record(target, row, fk, 'exact_signature'), 'matched', []
-        if len(exact_sig) > 1:
-            return None, 'ambiguous', [r for _, r in exact_sig]
+    rep = group_targets[0]
+    orig_file = rep.get('file', '')
+    orig_cls = rep.get('class_name', '')
+    orig_meth = rep.get('method', '')
 
-        # 2. Normalized signature match (handles simple vs qualified param types)
-        norm_target = _normalize_signature(target.get('signature', ''))
-        norm_sig = [(fk, r) for fk, r in pool if _normalize_signature(r.get('signature', '')) == norm_target]
-        if len(norm_sig) == 1:
-            fk, row = norm_sig[0]
-            return _mapped_record(target, row, fk, 'normalized_signature'), 'matched', []
-        if len(norm_sig) > 1:
-            return None, 'ambiguous', [r for _, r in norm_sig]
+    orig_by_sig = {t.get('signature'): t for t in group_targets if t.get('signature')}
+    orig_by_norm = {
+        _normalize_signature(t.get('signature', '')): t
+        for t in group_targets
+        if t.get('signature')
+    }
 
-        # 3. Class + method name fallback
-        by_method = [(fk, r) for fk, r in pool if r.get('method') == target.get('method')]
-        if len(by_method) == 1:
-            fk, row = by_method[0]
-            return _mapped_record(target, row, fk, method_fallback_kind), 'matched', []
-        if len(by_method) > 1:
-            return None, 'ambiguous', [r for _, r in by_method]
+    def _class_matches(row: dict[str, Any]) -> bool:
+        if row.get('class_name') == orig_cls:
+            return True
+        tlc = row.get('top_level_class')
+        return bool(tlc and tlc == orig_cls)
 
-        return None, 'missing', []
+    class_method_rows = [
+        row for row in seed_methods
+        if row.get('method') == orig_meth and _class_matches(row)
+    ]
+    if not class_method_rows:
+        return [], 'missing', []
 
     tiered: list[tuple[int, str, dict[str, Any]]] = []
-    for row in seed_methods:
-        if row.get('class_name') != target.get('class_name'):
-            continue
-        file_match = _match_seed_file_priority(target['file'], row['file'])
-        if file_match is None:
-            continue
-        priority, file_kind = file_match
-        tiered.append((priority, file_kind, row))
+    for row in class_method_rows:
+        file_match = _match_seed_file_priority(orig_file, row['file'])
+        if file_match is not None:
+            priority, file_kind = file_match
+            tiered.append((priority, file_kind, row))
 
+    is_cross_file = False
     if tiered:
         best_priority = min(item[0] for item in tiered)
         pool = [(file_kind, row) for prio, file_kind, row in tiered if prio == best_priority]
-        return _match_pool(pool, 'unique_method_name')
+    else:
+        is_cross_file = True
+        pool = [('class_only_fallback', row) for row in class_method_rows]
 
-    # 4. Cross-file class_name + signature / method fallback
-    class_pool = [
-        ('class_only_fallback', row)
-        for row in seed_methods
-        if row.get('class_name') == target.get('class_name')
-    ]
-    if class_pool:
-        return _match_pool(class_pool, 'class_and_method_fallback')
+    # Genuine multi-file ambiguity: >1 distinct seed file tied at the same best priority
+    distinct_files = {row['file'] for _, row in pool}
+    if len(distinct_files) > 1:
+        return [], 'ambiguous', [row for _, row in pool]
 
-    return None, 'missing', []
+    mapped: list[dict[str, Any]] = []
+    seen_seed_keys: set[tuple[Any, Any, Any]] = set()
+    for file_kind, row in pool:
+        skey = (row.get('file'), row.get('class_name'), row.get('signature'))
+        if skey in seen_seed_keys:
+            continue
+        seen_seed_keys.add(skey)
+        sig = row.get('signature', '')
+        norm_sig = _normalize_signature(sig)
+        if sig in orig_by_sig:
+            orig_ref = orig_by_sig[sig]
+            callable_kind = 'exact_signature'
+        elif norm_sig in orig_by_norm:
+            orig_ref = orig_by_norm[norm_sig]
+            callable_kind = 'normalized_signature'
+        else:
+            orig_ref = rep
+            callable_kind = 'class_and_method_fallback' if is_cross_file else 'class_and_method_overload'
+        mapped.append(_mapped_record(orig_ref, row, file_kind, callable_kind))
+
+    return mapped, 'matched', []
 
 
 def find_seed_buggy_target_intersection(
@@ -491,33 +511,31 @@ def find_seed_buggy_target_intersection(
         }
 
     unique_buggy = _dedupe_targets(orig_buggy_targets)
+    groups = _group_targets_by_method(unique_buggy)
     matched: list[dict[str, Any]] = []
-    # Keep lookup by (file, class_name, signature) to preserve optional body_status metadata
+    seen_seed_keys: set[tuple[Any, Any, Any]] = set()
     rows_by_key = {
         (r.get('file'), r.get('class_name'), r.get('signature')): r
         for r in seed_buggy_methods
     }
-    for orig_t in unique_buggy:
-        mapped, outcome, cands = _resolve_single_target(orig_t, seed_buggy_methods)
-        if outcome == 'matched' and mapped is not None:
-            row = rows_by_key.get((mapped['seed_file'], mapped['class_name'], mapped['signature']))
-            if row and 'body_status' in row:
-                mapped = {**mapped, 'body_status': row['body_status']}
-            matched.append(mapped)
-        elif outcome == 'ambiguous' and cands:
-            # For intersection check under class+method fallback, multiple overloads still mean
-            # the ground-truth class+method is present in seed_buggy_db.
-            row = cands[0]
-            rec = _mapped_record(orig_t, row, 'overload_fallback', 'class_and_method_overload_fallback')
-            if 'body_status' in row:
-                rec['body_status'] = row['body_status']
-            matched.append(rec)
+    for _spec, group_targets in groups:
+        records, outcome, _cands = _resolve_method_group(group_targets, seed_buggy_methods)
+        if outcome == 'matched':
+            for rec in records:
+                skey = (rec['seed_file'], rec['class_name'], rec['signature'])
+                if skey in seen_seed_keys:
+                    continue
+                seen_seed_keys.add(skey)
+                row = rows_by_key.get(skey)
+                if row and 'body_status' in row:
+                    rec = {**rec, 'body_status': row['body_status']}
+                matched.append(rec)
 
     return {
         'granularity': 'function',
         'has_intersection': bool(matched),
         'matched_targets': matched,
-        'expected_count': len(unique_buggy),
+        'expected_count': len(groups),
     }
 
 
@@ -779,12 +797,13 @@ def map_seed_targets(
             'fixed': f_side,
         }, missing
 
-    # Function-level granularity
+    # Function-level granularity: match by (file, class_name, method), matching all
+    # same-name overloads in the resolved seed file (aligned with Evaluator & V2 verifier).
     unique_buggy = _dedupe_targets(orig_buggy_targets)
     unique_fixed = _dedupe_targets(orig_fixed_targets)
     unique_deleted = _dedupe_targets(orig_deleted_targets)
     deleted_keys = {method_key(t) for t in unique_deleted}
-    fixed_by_key = {method_key(t): t for t in unique_fixed}
+    fixed_groups_by_spec = dict(_group_targets_by_method(unique_fixed))
 
     if not unique_buggy:
         missing.append(missing_item(
@@ -798,26 +817,33 @@ def map_seed_targets(
             'fixed': {'side': 'fixed', 'granularity': 'function', 'mapping_source': 'auto_from_original_truth', 'status': 'missing', 'matched_targets': [], 'unresolved_targets': [], 'ambiguous_targets': [], 'deleted_targets': []},
         }, missing
 
+    buggy_groups = _group_targets_by_method(unique_buggy)
     buggy_matched: list[dict[str, Any]] = []
-    buggy_matched_origs: list[dict[str, Any]] = []
+    buggy_matched_specs: list[tuple[tuple[str, str, str], list[dict[str, Any]]]] = []
     buggy_unresolved: list[dict[str, Any]] = []
     buggy_ambiguous: list[dict[str, Any]] = []
+    seen_buggy_keys: set[tuple[Any, Any, Any]] = set()
 
-    for orig_t in unique_buggy:
-        mapped, outcome, cands = _resolve_single_target(orig_t, seed_buggy_methods)
-        if outcome == 'matched' and mapped is not None:
-            buggy_matched.append(mapped)
-            buggy_matched_origs.append(orig_t)
+    for spec, group_targets in buggy_groups:
+        records, outcome, cands = _resolve_method_group(group_targets, seed_buggy_methods)
+        if outcome == 'matched' and records:
+            buggy_matched_specs.append((spec, group_targets))
+            for rec in records:
+                skey = (rec['seed_file'], rec['class_name'], rec['signature'])
+                if skey not in seen_buggy_keys:
+                    seen_buggy_keys.add(skey)
+                    buggy_matched.append(rec)
         elif outcome == 'ambiguous':
-            buggy_ambiguous.append({'target': orig_t, 'candidates': cands})
+            rep = group_targets[0]
+            buggy_ambiguous.append({'target': rep, 'candidates': cands})
             missing.append(missing_item(
                 'ambiguous_seed_buggy_target_mapping',
-                f'Target {orig_t["class_name"]}.{orig_t["signature"]} matched multiple callables in seed_buggy_db',
-                target=orig_t,
+                f'Target {rep["class_name"]}.{rep["method"]} matched multiple files in seed_buggy_db',
+                target=rep,
                 candidate_count=len(cands),
             ))
         else:
-            buggy_unresolved.append(orig_t)
+            buggy_unresolved.extend(group_targets)
 
     if buggy_ambiguous:
         buggy_status = 'ambiguous'
@@ -844,35 +870,42 @@ def map_seed_targets(
         'deleted_targets': [],
     }
 
-    # Map fixed targets corresponding to all mapped buggy targets (and any additional fixed targets)
+    # Map fixed targets corresponding to all mapped buggy (file, class_name, method) specs
     fixed_matched: list[dict[str, Any]] = []
     fixed_unresolved: list[dict[str, Any]] = []
     fixed_ambiguous: list[dict[str, Any]] = []
     fixed_deleted: list[dict[str, Any]] = []
+    seen_fixed_keys: set[tuple[Any, Any, Any]] = set()
 
-    expected_fixed_pairs = buggy_matched_origs if buggy_matched_origs else unique_buggy
-    for orig_t in expected_fixed_pairs:
-        okey = method_key(orig_t)
-        fixed_ref = fixed_by_key.get(okey, orig_t)
-        mapped, outcome, cands = _resolve_single_target(fixed_ref, seed_fixed_methods)
-        if outcome == 'matched' and mapped is not None:
-            fixed_matched.append(mapped)
+    expected_fixed_specs = buggy_matched_specs if buggy_matched_specs else buggy_groups
+    for spec, orig_group in expected_fixed_specs:
+        fixed_group = fixed_groups_by_spec.get(spec, orig_group)
+        records, outcome, cands = _resolve_method_group(fixed_group, seed_fixed_methods)
+        group_deleted = all(method_key(t) in deleted_keys for t in orig_group)
+        if outcome == 'matched' and records:
+            for rec in records:
+                skey = (rec['seed_file'], rec['class_name'], rec['signature'])
+                if skey not in seen_fixed_keys:
+                    seen_fixed_keys.add(skey)
+                    fixed_matched.append(rec)
         elif outcome == 'ambiguous':
-            fixed_ambiguous.append({'target': fixed_ref, 'candidates': cands})
+            rep = fixed_group[0]
+            fixed_ambiguous.append({'target': rep, 'candidates': cands})
             missing.append(missing_item(
                 'ambiguous_seed_fixed_target_mapping',
-                f'Target {fixed_ref["class_name"]}.{fixed_ref["signature"]} matched multiple callables in seed_fixed_db',
-                target=fixed_ref,
+                f'Target {rep["class_name"]}.{rep["method"]} matched multiple files in seed_fixed_db',
+                target=rep,
                 candidate_count=len(cands),
             ))
-        elif okey in deleted_keys:
-            fixed_deleted.append(orig_t)
+        elif group_deleted:
+            fixed_deleted.extend(orig_group)
         else:
-            fixed_unresolved.append(fixed_ref)
+            rep = fixed_group[0]
+            fixed_unresolved.extend(fixed_group)
             missing.append(missing_item(
                 'missing_seed_fixed_target_mapping',
-                f'Non-deleted target {fixed_ref["class_name"]}.{fixed_ref["signature"]} missing in seed_fixed_db',
-                target=fixed_ref,
+                f'Non-deleted target {rep["class_name"]}.{rep["method"]} missing in seed_fixed_db',
+                target=rep,
             ))
 
     if fixed_ambiguous:

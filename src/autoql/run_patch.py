@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, replace
+import hashlib
 from pathlib import Path
+import shutil
 import time
 import traceback
 import json
 import fcntl
 
-from autoql.runtime import Limits, BudgetExceeded, write_json
+from autoql.runtime import Limits, BudgetExceeded, compute_deadline, write_json, write_text
 from autoql.task_loader import (PatchTask, UnsupportedInput, load_task,
                                 validate_codeql_databases)
 from autoql.timing import CURRENT, TimingRecorder, timing_span
@@ -54,8 +56,14 @@ def _fresh_initial_query_state(evidence_request_count: int) -> dict:
     return {
         'candidate_count': 0,
         'attempt': 0,
+        'q0_candidate': 0,
+        'workflow_stage': 'q0_synthesis',
+        'resume_from_q0_mode': False,
         'compile_repairs': 0,
         'semantic_repairs': 0,
+        'gen_attempts': 0,
+        'gen_compile_repairs': 0,
+        'gen_semantic_repairs': 0,
         'evidence_request_count': evidence_request_count,
         'history': [],
         'query_code': '',
@@ -64,6 +72,100 @@ def _fresh_initial_query_state(evidence_request_count: int) -> dict:
         'generation_phase': 'initial',
         'final_status': '',
         'route': 'prep',
+    }
+
+
+def _resolve_q0_source(
+    source: Path,
+    *,
+    cve: str | None = None,
+    commit: str | None = None,
+) -> dict:
+    """Resolve and validate an existing Q0 run directory (or .ql file inside it)."""
+    resolved = Path(source).resolve()
+    if resolved.is_file():
+        q0_dir = resolved.parent
+        q0_query_path = resolved
+    elif resolved.is_dir():
+        q0_dir = resolved
+        target_only = q0_dir / 'target_only_verified.ql'
+        final_ql = q0_dir / 'final.ql'
+        q0_query_path = target_only if target_only.is_file() else final_ql
+    else:
+        raise FileNotFoundError(f'--resume-from-q0 path does not exist: {source}')
+
+    if not q0_query_path.is_file():
+        raise FileNotFoundError(
+            f'--resume-from-q0 requires target_only_verified.ql or final.ql under {q0_dir}'
+        )
+    spec_path = q0_dir / 'vuln_spec.json'
+    if not spec_path.is_file():
+        raise FileNotFoundError(
+            f'--resume-from-q0 requires vuln_spec.json alongside the Q0 query in {q0_dir}'
+        )
+    manifest_path = q0_dir / 'manifest.json'
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if cve and manifest.get('cve_id') and manifest['cve_id'].upper() != cve.upper():
+            raise ValueError(
+                f"--resume-from-q0 CVE mismatch: source has {manifest['cve_id']}, requested {cve}"
+            )
+        if commit and manifest.get('fix_commit') and manifest['fix_commit'].lower() != commit.lower():
+            raise ValueError(
+                f"--resume-from-q0 commit mismatch: source has {manifest['fix_commit']}, requested {commit}"
+            )
+    return {
+        'q0_dir': q0_dir,
+        'q0_query_path': q0_query_path,
+        'spec_path': spec_path,
+        'analysis_context_path': q0_dir / 'analysis_context.json',
+        'retrieval_cache_path': q0_dir / 'retrieval_cache.json',
+    }
+
+
+def _stage_resume_from_q0_initial_state(
+    q0_info: dict,
+    spec: dict,
+    output: Path,
+    codeql_pack: Path,
+) -> dict:
+    """Seed candidate-1.ql and initial Stage 2 QueryState from a pre-verified Q0."""
+    from autoql.query_agent.nodes import validate_query_text
+
+    raw_q0 = q0_info['q0_query_path'].read_text(encoding='utf-8')
+    q0_code = validate_query_text(raw_q0)
+    target_only_dst = output / 'target_only_verified.ql'
+    query_path = Path(codeql_pack) / 'candidate-1.ql'
+    write_text(target_only_dst, q0_code)
+    write_text(query_path, q0_code)
+    write_text(output / 'attempts' / '1' / 'query.ql', q0_code)
+    write_json(output / 'attempts' / '1' / 'vuln_spec.json', spec)
+    write_json(output / 'q0_source_metadata.json', {
+        'source_dir': str(q0_info['q0_dir']),
+        'source_query_path': str(q0_info['q0_query_path']),
+        'query_sha256': hashlib.sha256(q0_code.encode('utf-8')).hexdigest(),
+    })
+    return {
+        'candidate_count': 1,
+        'attempt': 1,
+        'q0_candidate': 1,
+        'workflow_stage': 'generalization',
+        'resume_from_q0_mode': True,
+        'compile_repairs': 0,
+        'semantic_repairs': 0,
+        'gen_attempts': 0,
+        'gen_compile_repairs': 0,
+        'gen_semantic_repairs': 0,
+        'stagnant_rounds': 0,
+        'evidence_request_count': 0,
+        'history': [f"Seeded Q0 from {q0_info['q0_query_path']}"],
+        'query_code': q0_code,
+        'query_path': str(query_path),
+        'target_only_verified_path': str(target_only_dst),
+        'feedback': '',
+        'generation_phase': 'initial',
+        'final_status': '',
+        'route': 'compile',
     }
 
 
@@ -81,6 +183,8 @@ def main():
     parser.add_argument('--preflight-only', action='store_true',
                         help='full mode only: validate databases, CodeQL and ground truth without LLM calls')
     parser.add_argument('--resume', action='store_true', help='Resume --output without resetting budgets/deadline')
+    parser.add_argument('--resume-from-q0', type=Path,
+                        help='Existing Q0 run directory (or .ql file inside one) to run Stage 2 generalization directly without re-running Analysis or Q0 synthesis')
     parser.add_argument('--seed-buggy-db', type=Path, help='Existing seed_buggy_db directory for anchor alignment gate')
     parser.add_argument('--seed-fixed-db', type=Path, help='Existing seed_fixed_db directory for anchor alignment gate')
     parser.add_argument('--seed-buggy-src', type=Path, help='Optional companion seed_buggy_src directory')
@@ -99,20 +203,32 @@ def main():
     args = parser.parse_args()
     if args.preflight_only and args.run_mode != 'full':
         parser.error('--preflight-only belongs to full mode and is unavailable in analysis mode')
+    if args.resume_from_q0:
+        if args.run_mode != 'full' or args.preflight_only:
+            parser.error('--resume-from-q0 requires --run-mode full without --preflight-only')
+        if args.resume:
+            parser.error('--resume-from-q0 cannot be combined with --resume')
+        if not (args.enable_generalization or args.enable_seed_gate or args.seed_buggy_db or args.seed_fixed_db):
+            parser.error('--resume-from-q0 requires --enable-generalization (or --enable-seed-gate)')
     input_label = args.commit[:12] if args.commit else args.cve.upper()
-    output = args.output or args.root / 'autoql_runs' / (input_label + '-' + time.strftime('%Y%m%d-%H%M%S'))
+    default_suffix = '-gen-' if args.resume_from_q0 else '-'
+    output = args.output or args.root / 'autoql_runs' / (input_label + default_suffix + time.strftime('%Y%m%d-%H%M%S'))
+    q0_info = None
+    if args.resume_from_q0:
+        q0_info = _resolve_q0_source(args.resume_from_q0, cve=args.cve, commit=args.commit)
+        if q0_info['q0_dir'].resolve() == output.resolve():
+            raise ValueError(
+                'Use a fresh --output directory for --resume-from-q0 so the original Q0 run artifacts remain intact'
+            )
     limits = Limits(**json.loads(args.limits.read_text())) if args.limits else Limits()
     if args.enable_generalization:
         limits = replace(
             limits,
-            max_semantic_repairs=max(limits.max_semantic_repairs, limits.generalization_max_semantic_repairs),
-            max_query_attempts=max(limits.max_query_attempts, limits.generalization_max_query_attempts),
-            max_query_model_calls=max(limits.max_query_model_calls, limits.generalization_max_query_model_calls),
             task_wall_timeout_seconds=max(
                 limits.task_wall_timeout_seconds, limits.generalization_task_wall_timeout_seconds
             ),
         )
-    deadline = time.time() + limits.task_wall_timeout_seconds
+    deadline = compute_deadline(limits.task_wall_timeout_seconds)
     final = {'final_status': 'infrastructure_error', 'manual_review': 'pending'}
     owned_run = False
     run_lock = None
@@ -186,19 +302,28 @@ def main():
             from autoql.analysis_agent.evidence_registry import EvidenceRegistry
             from autoql.analysis_agent.vulnerability_metadata import load_vulnerability_metadata
             context_path = output / 'analysis_context.json'
-            if args.resume and context_path.exists():
-                vulnerability_metadata = json.loads(context_path.read_text())
-            else:
-                vulnerability_metadata = load_vulnerability_metadata(task)
-                if vulnerability_metadata is not None:
-                    write_json(context_path, vulnerability_metadata)
-            llm = StreamingLLM(args.root, output, limits, deadline)
-            analysis = AnalysisAgent(
-                task, EvidenceRegistry(task), llm, limits,
-                vulnerability_metadata)
             spec_path = output / 'vuln_spec.json'
-            spec = (_load_v2_spec(spec_path)
-                    if args.resume and spec_path.exists() else analysis.run())
+            llm = StreamingLLM(args.root, output, limits, deadline)
+            if q0_info is not None:
+                spec = _load_v2_spec(q0_info['spec_path'])
+                write_json(spec_path, spec)
+                if q0_info['analysis_context_path'].is_file():
+                    shutil.copy2(q0_info['analysis_context_path'], context_path)
+                if q0_info['retrieval_cache_path'].is_file():
+                    shutil.copy2(q0_info['retrieval_cache_path'], output / 'retrieval_cache.json')
+                analysis = None
+            else:
+                if args.resume and context_path.exists():
+                    vulnerability_metadata = json.loads(context_path.read_text())
+                else:
+                    vulnerability_metadata = load_vulnerability_metadata(task)
+                    if vulnerability_metadata is not None:
+                        write_json(context_path, vulnerability_metadata)
+                analysis = AnalysisAgent(
+                    task, EvidenceRegistry(task), llm, limits,
+                    vulnerability_metadata)
+                spec = (_load_v2_spec(spec_path)
+                        if args.resume and spec_path.exists() else analysis.run())
 
             if args.run_mode == 'analysis':
                 final.update(
@@ -208,8 +333,12 @@ def main():
                 from autoql.query_agent.graph import run_query
                 from autoql.query_agent.tools import RetrievalContext
                 retrieval = RetrievalContext(output, limits)
-                initial = (_load_query_state(output / 'query_state.json', deadline)
-                           if args.resume else None)
+                if q0_info is not None:
+                    initial = _stage_resume_from_q0_initial_state(
+                        q0_info, spec, output, codeql.pack)
+                else:
+                    initial = (_load_query_state(output / 'query_state.json', deadline)
+                               if args.resume else None)
                 refresh_path = output / 'evidence_refresh.json'
                 refresh_state = (json.loads(refresh_path.read_text())
                                  if refresh_path.exists() else {})

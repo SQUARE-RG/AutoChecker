@@ -8,13 +8,22 @@ class QueryState(TypedDict, total=False):
     final_query_path: str
     target_only_verified_path: str
     candidate_count: int
+    q0_candidate: int
+    workflow_stage: str
+    resume_from_q0_mode: bool
     generation_phase: str
     attempt: int
     calls: int
     tool_calls: int
+    retrieval_tool_calls: int
+    draft_tool_calls: int
+    draft_modified: bool
     parse_retries: int
     compile_repairs: int
     semantic_repairs: int
+    gen_attempts: int
+    gen_compile_repairs: int
+    gen_semantic_repairs: int
     stagnant_rounds: int
     evidence_request_count: int
     evidence_request: dict

@@ -19,19 +19,20 @@ class Limits:
     analysis_max_tool_calls: int = 60
     spec_repair_limit: int = 2
     evidence_refresh_limit: int = 3
-    query_model_calls_per_attempt: int = 8
-    query_tool_calls_per_attempt: int = 8
+    query_model_calls_per_attempt: int = 12
+    query_tool_calls_per_attempt: int = 10
     search_queries_per_call: int = 4
     retrieval_top_k: int = 2
     document_max_chars: int = 5120
-    query_parse_retries: int = 1
+    query_parse_retries: int = 2
     max_compile_repairs: int = 3
     max_semantic_repairs: int = 3
     max_query_attempts: int = 7
-    max_query_model_calls: int = 40
-    generalization_max_semantic_repairs: int = 5
-    generalization_max_query_attempts: int = 9
-    generalization_max_query_model_calls: int = 56
+    max_query_model_calls: int = 70
+    generalization_max_compile_repairs: int = 3
+    generalization_max_semantic_repairs: int = 4
+    generalization_max_query_attempts: int = 7
+    generalization_max_query_model_calls: int = 70
     early_stop_stagnant_rounds: int = 2
     seed_max_model_calls: int = 25
     seed_max_tool_calls: int = 60
@@ -54,9 +55,9 @@ class Limits:
     retrieval_timeout_seconds: int = 30
     compile_timeout_seconds: int = 180
     database_run_timeout_seconds: int = 300
-    task_wall_timeout_seconds: int = 1800
-    generalization_task_wall_timeout_seconds: int = 3600
-    query_graph_recursion_limit: int = 256
+    task_wall_timeout_seconds: int = 0
+    generalization_task_wall_timeout_seconds: int = 0
+    query_graph_recursion_limit: int = 512
 
     def __post_init__(self):
         if any(not isinstance(v, int) or v < 0 for v in asdict(self).values()):
@@ -74,7 +75,16 @@ def write_json(path: Path, value):
     write_text(path, json.dumps(value, ensure_ascii=False, indent=2, default=str) + '\n')
 
 
-def remaining(deadline: float, timeout: float) -> float:
+def compute_deadline(timeout_seconds: int | float | None) -> float | None:
+    """Return an epoch deadline for positive timeout_seconds, or None when disabled (0)."""
+    if timeout_seconds is None or timeout_seconds <= 0:
+        return None
+    return time.time() + float(timeout_seconds)
+
+
+def remaining(deadline: float | None, timeout: float) -> float:
+    if deadline is None:
+        return float(timeout)
     value = min(timeout, deadline - time.time())
     if value <= 0:
         raise BudgetExceeded('Task wall-clock budget exhausted')
@@ -85,4 +95,4 @@ def command(args: list[str], timeout=120, cwd=None) -> str:
     result = subprocess.run(args, cwd=cwd, capture_output=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(result.stderr.decode('utf-8', errors='replace')[-12000:])
-    return result.stdout.decode('utf-8')
+    return result.stdout.decode('utf-8', errors='replace')

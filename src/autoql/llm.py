@@ -66,7 +66,7 @@ class TrackedChatModel(BaseChatModel):
 
 
 class StreamingLLM:
-    def __init__(self, root: Path, output: Path, limits, deadline: float):
+    def __init__(self, root: Path, output: Path, limits, deadline: float | None):
         load_dotenv(root / '.env')
         self.model_name = os.getenv('MODEL_NAME', 'deepseek')
         if 'deepseek' not in self.model_name:
@@ -127,7 +127,7 @@ class StreamingLLM:
             os.fsync(handle.fileno())
         groups = {}
         extra_phases = tuple(
-            p for p in ('seed', 'router', 'variant')
+            p for p in ('query_generalization', 'seed', 'router', 'variant')
             if any(r.get('phase') == p for r in self.records)
         )
         phases = ('analysis', 'query') + extra_phases + ('total',)
@@ -149,11 +149,13 @@ class StreamingLLM:
         if phase == 'analysis':
             maximum = self.limits.analysis_max_model_calls
         elif phase == 'seed':
-            maximum = self.limits.seed_max_model_calls
+            maximum = self.limits.seed_max_model_calls * (1 + self.limits.seed_semantic_max_regens)
         elif phase == 'router':
             maximum = self.limits.router_max_model_calls
         elif phase == 'variant':
             maximum = self.limits.variant_max_model_calls * 4
+        elif phase == 'query_generalization':
+            maximum = self.limits.generalization_max_query_model_calls
         else:
             maximum = self.limits.max_query_model_calls
         self.counts.setdefault(phase, 0)
@@ -211,7 +213,10 @@ class StreamingLLM:
                                 sys.stdout.flush()
                 except TimeoutError as exc:
                     if deadline_scope.expired():
-                        if self.deadline <= started + self.limits.llm_request_timeout_seconds:
+                        if (
+                            self.deadline is not None
+                            and self.deadline <= started + self.limits.llm_request_timeout_seconds
+                        ):
                             record['timeout_kind'] = 'task_deadline'
                             raise BudgetExceeded('Task wall-clock budget exhausted during LLM request') from exc
                         record['timeout_kind'] = 'request_total'

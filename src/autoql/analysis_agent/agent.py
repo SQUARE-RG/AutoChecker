@@ -1,11 +1,13 @@
 """Deep Agents repository exploration followed by fresh-context evidence validation."""
+from dataclasses import replace
 import json
+import re
 import threading
 from pathlib import Path
 
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
-from deepagents.backends.protocol import WriteResult, EditResult
+from deepagents.backends.protocol import EditResult, ReadResult, WriteResult
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.structured_output import ToolStrategy
@@ -26,8 +28,16 @@ from .vulnerability_metadata import prompt_section
 class ReadOnlySourceBackend(FilesystemBackend):
     _READ_ONLY_PREFIXES = ('/buggy', '/fixed', '/input')
 
-    def __init__(self, root_dir, virtual_mode=True, source_root_dir=None, **kwargs):
+    def __init__(
+        self,
+        root_dir,
+        virtual_mode=True,
+        source_root_dir=None,
+        number_ro_lines=False,
+        **kwargs,
+    ):
         super().__init__(root_dir=root_dir, virtual_mode=virtual_mode, **kwargs)
+        self._number_ro_lines = bool(number_ro_lines)
         self._source_backend = (
             FilesystemBackend(root_dir=str(source_root_dir), virtual_mode=virtual_mode)
             if source_root_dir and str(Path(source_root_dir).resolve()) != str(Path(root_dir).resolve())
@@ -41,10 +51,40 @@ class ReadOnlySourceBackend(FilesystemBackend):
         norm = path if path.startswith('/') else '/' + path
         return any(norm == p or norm.startswith(p + '/') for p in cls._READ_ONLY_PREFIXES)
 
+    @staticmethod
+    def _add_line_numbers(res: ReadResult, offset: int) -> ReadResult:
+        if (
+            not isinstance(res, ReadResult)
+            or res.error is not None
+            or not isinstance(res.file_data, dict)
+            or res.file_data.get('encoding', 'utf-8') == 'base64'
+        ):
+            return res
+        content = res.file_data.get('content')
+        if not isinstance(content, str) or not content:
+            return res
+        trailing_nl = content.endswith('\n')
+        body = content[:-1] if trailing_nl else content
+        lines = body.split('\n')
+        start = (
+            res.start_line
+            if isinstance(res.start_line, int) and res.start_line >= 1
+            else max(1, int(offset) + 1)
+        )
+        width = len(str(start + len(lines) - 1))
+        numbered = '\n'.join(f'{start + i:>{width}} | {ln}' for i, ln in enumerate(lines))
+        if trailing_nl:
+            numbered += '\n'
+        return replace(res, file_data={**res.file_data, 'content': numbered})
+
     def read(self, file_path, offset=0, limit=2000):
         if self._source_backend is not None and self._is_ro_source_path(file_path):
-            return self._source_backend.read(file_path, offset=offset, limit=limit)
-        return super().read(file_path, offset=offset, limit=limit)
+            res = self._source_backend.read(file_path, offset=offset, limit=limit)
+        else:
+            res = super().read(file_path, offset=offset, limit=limit)
+        if self._number_ro_lines and self._is_ro_source_path(file_path):
+            return self._add_line_numbers(res, offset)
+        return res
 
     def ls(self, path):
         if self._source_backend is not None:
@@ -106,11 +146,19 @@ class AnalysisPolicy(AgentMiddleware):
         left = self.limits.analysis_max_model_calls - self.llm.counts['analysis']
         notice = (f'Runtime budget: {left} model calls, '
                   f'{self.limits.analysis_max_tool_calls - self.calls} tool calls remain. ')
-        if left <= 6:
-            notice += 'Stop broad exploration and submit AnalysisBrief with exact source coordinates now.'
-        if (self.calls >= self.limits.analysis_max_tool_calls or
-                self.llm.counts['analysis'] >= self.limits.analysis_max_model_calls - 1):
+        closing_phase = (
+            self.calls >= self.limits.analysis_max_tool_calls
+            or left <= 2
+        )
+        if closing_phase:
+            notice += (
+                'FINAL SUBMISSION PHASE: All repository exploration tools are now disabled. '
+                'Do NOT call grep/read_file/ls/glob. Call AnalysisBrief immediately with '
+                'your verified source coordinates.'
+            )
             tools = [tool for tool in tools if getattr(tool, 'name', None) == 'AnalysisBrief']
+        elif left <= 6:
+            notice += 'Stop broad exploration and submit AnalysisBrief with exact source coordinates now.'
         return handler(request.override(
             tools=tools, messages=request.messages + [HumanMessage(content=notice)]))
 
@@ -122,14 +170,29 @@ class AnalysisPolicy(AgentMiddleware):
     def _tool_call(self, request, handler):
         remaining(self.llm.deadline, 1)
         call = request.tool_call
-        if call['name'] not in self.ALLOWED or self.calls >= self.limits.analysis_max_tool_calls:
+        name = call['name']
+        left_after = self.limits.analysis_max_model_calls - self.llm.counts['analysis']
+        if name != 'AnalysisBrief' and (
+            name not in self.ALLOWED
+            or self.calls >= self.limits.analysis_max_tool_calls
+            or left_after <= 1
+        ):
+            return ToolMessage(
+                content=(
+                    'Repository exploration tools are disabled because the analysis budget '
+                    'is nearly exhausted. Call AnalysisBrief immediately with your verified '
+                    'source coordinates.'
+                ),
+                tool_call_id=call['id'],
+            )
+        if name not in self.ALLOWED:
             return ToolMessage(content='Tool unavailable/budget exhausted. Finish analysis.',
                                tool_call_id=call['id'])
         self.calls += 1
         write_json(self.output / 'analysis_budget.json', {'tool_calls': self.calls})
         result = handler(request)
         with (self.output / 'analysis_tools.jsonl').open('a') as handle:
-            handle.write(json.dumps({'name': call['name'], 'args': call['args'],
+            handle.write(json.dumps({'name': name, 'args': call['args'],
                                      'result': str(result)}, ensure_ascii=False) + '\n')
         return result
 
@@ -143,6 +206,7 @@ class AnalysisAgent:
         if messages_path.exists():
             self.messages = messages_from_dict(json.loads(messages_path.read_text()))
 
+        self.source_workspace_dir = source_workspace_dir
         self.policy = AnalysisPolicy(llm, limits, task.output_dir)
         self.agent = create_deep_agent(
             model=TrackedChatModel(gateway=llm), tools=[],
@@ -151,6 +215,7 @@ class AnalysisAgent:
                 root_dir=task.workspace,
                 virtual_mode=True,
                 source_root_dir=source_workspace_dir,
+                number_ro_lines=True,
             ),
             middleware=[self.policy],
             response_format=ToolStrategy(AnalysisBrief, handle_errors=True))
@@ -193,17 +258,98 @@ class AnalysisAgent:
         return (structured.model_dump(exclude_none=True)
                 if hasattr(structured, 'model_dump') else structured)
 
+    @staticmethod
+    def _classify_patch_path(rel_path: str) -> str:
+        low = rel_path.lower()
+        if (
+            '/test/' in f'/{low}'
+            or low.startswith('test/')
+            or low.endswith('test.java')
+            or low.endswith('tests.java')
+        ):
+            return 'test'
+        if (
+            low.endswith(('.md', '.txt', '.html', '.adoc', '.rst', '.gitignore', '.properties'))
+            or low.endswith('pom.xml')
+            or '/docs/' in f'/{low}'
+            or '/site/' in f'/{low}'
+        ):
+            return 'doc/build'
+        return 'src'
+
+    @classmethod
+    def _patch_diff_index(cls, patch_path: Path | None) -> str:
+        if patch_path is None or not patch_path.is_file():
+            return ''
+        try:
+            lines = patch_path.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            return ''
+        if not lines:
+            return ''
+        entries: list[dict] = []
+        cur: dict | None = None
+        for idx, line in enumerate(lines, 1):
+            m = re.match(r'^diff --git a/(.+?) b/(.+)$', line)
+            if m:
+                if cur is not None:
+                    cur['end'] = idx - 1
+                    entries.append(cur)
+                cur = {
+                    'file': m.group(2),
+                    'start': idx,
+                    'end': idx,
+                    'added': 0,
+                    'removed': 0,
+                }
+            elif cur is not None:
+                if line.startswith('+') and not line.startswith('+++'):
+                    cur['added'] += 1
+                elif line.startswith('-') and not line.startswith('---'):
+                    cur['removed'] += 1
+        if cur is not None:
+            cur['end'] = len(lines)
+            entries.append(cur)
+        if not entries:
+            return ''
+        rendered = [f'## Patch file index (`/input/patch.diff`, {len(lines)} lines total)']
+        for e in entries[:40]:
+            tag = cls._classify_patch_path(e['file'])
+            span = e['end'] - e['start'] + 1
+            rendered.append(
+                f"- [{tag}] {e['file']} (+{e['added']}/-{e['removed']}) "
+                f"— patch.diff lines {e['start']}-{e['end']} (offset={e['start'] - 1}, limit={span})"
+            )
+        if len(entries) > 40:
+            rendered.append(f'- ... ({len(entries) - 40} more files in /input/patch.diff)')
+        rendered.append(
+            'Jump directly to the security-relevant `[src]` section(s) in `/input/patch.diff` '
+            'using the offset/limit above and skip unrelated `[doc/build]` or `[test]` diffs.'
+        )
+        return '\n'.join(rendered)
+
     def _initial_request(self, additional_request):
         sections = []
         metadata = prompt_section(getattr(self, 'vulnerability_metadata', None))
         if metadata:
             sections.append(metadata)
+        ws_root = getattr(self, 'source_workspace_dir', None) or getattr(self.task, 'workspace', None)
+        patch_index = (
+            self._patch_diff_index(Path(ws_root) / 'input' / 'patch.diff')
+            if ws_root
+            else ''
+        )
         sections.append(
             '## Commit message:\n' +
-            json.dumps(self.task.fix_commit_message, ensure_ascii=False) +
-            '\n\nPatch: /input/patch.diff\nBuggy source: /buggy\nFixed source: /fixed\n\n'
+            json.dumps(self.task.fix_commit_message, ensure_ascii=False))
+        if patch_index:
+            sections.append(patch_index)
+        sections.append(
+            'Patch: /input/patch.diff\nBuggy source: /buggy\nFixed source: /fixed\n\n'
             'Analyze the patch and return vulnerability_summary with exact evidence locations. '
-            'Use the displayed source line numbers for start_line and end_line.')
+            'Every line returned by `read_file` on `/buggy`, `/fixed`, and `/input` is prefixed '
+            'with its exact 1-based line number (`76 | ...`); use those displayed line numbers '
+            'directly for start_line and end_line.')
         request = '\n\n'.join(sections)
         if additional_request:
             request += '\n\nAdditional validation request:\n' + additional_request

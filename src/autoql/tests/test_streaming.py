@@ -75,6 +75,19 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(row['event_count'], 1)
         self.assertIsNotNone(row['first_text_seconds'])
 
+    def test_none_task_deadline_still_enforces_per_request_timeout(self):
+        class SlowModel:
+            async def astream(self, *args, **kwargs):
+                yield AIMessageChunk(content='partial')
+                await asyncio.sleep(10)
+        self.gateway.model = SlowModel()
+        self.gateway.deadline = None
+        self.gateway.limits.llm_request_timeout_seconds = 0.03
+        with self.assertRaises(RequestDeadlineExceeded):
+            self.gateway.call([], [], 'query')
+        self.assertEqual(len(self.gateway.records), 1)
+        self.assertEqual(self.gateway.records[0]['timeout_kind'], 'request_total')
+
     def test_total_deadline_also_bounds_active_stream(self):
         class ActiveModel:
             async def astream(self, *args, **kwargs):
@@ -133,7 +146,7 @@ class StreamingTests(unittest.TestCase):
         self.assertIsNone(self.gateway.records[0]['cost'])
 
     def test_budget(self):
-        self.gateway.counts['query'] = 40
+        self.gateway.counts['query'] = self.gateway.limits.max_query_model_calls
         with self.assertRaises(BudgetExceeded):
             self.gateway.call([], [], 'query')
 

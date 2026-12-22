@@ -224,7 +224,9 @@ class SeedTargetMappingTests(unittest.TestCase):
         self.assertEqual(mapping_missing['fixed']['status'], 'missing')
         self.assertIn('missing_seed_fixed_target_mapping', [m['code'] for m in miss_missing])
 
-    def test_ambiguous_overloads_fail_closed(self):
+    def test_same_file_overloads_match_together_while_multi_file_ambiguity_fails_closed(self):
+        # Aligned with Evaluator & V2 verifier: all same-name overloads in the matched
+        # (file, class_name, method) are included together as the target set.
         orig_target = {
             'file': 'src/main/java/p/A.java',
             'class_name': 'A',
@@ -245,9 +247,93 @@ class SeedTargetMappingTests(unittest.TestCase):
             seed_buggy_methods=seed_methods,
             seed_fixed_methods=seed_methods,
         )
-        self.assertFalse(mapping['complete'])
-        self.assertEqual(mapping['buggy']['status'], 'ambiguous')
-        self.assertIn('ambiguous_seed_buggy_target_mapping', [m['code'] for m in missing])
+        self.assertTrue(mapping['complete'], missing)
+        self.assertEqual(missing, [])
+        self.assertEqual(mapping['buggy']['status'], 'complete')
+        self.assertEqual(len(mapping['buggy']['matched_targets']), 2)
+        self.assertEqual(len(mapping['fixed']['matched_targets']), 2)
+
+        # Genuine multi-file ambiguity (two distinct seed files tie at same priority) still fails closed.
+        multi_file_seed = [
+            {'file': 'x/A.java', 'class_name': 'A', 'method': 'run', 'signature': 'run(int)', 'start_line': 5, 'end_line': 10},
+            {'file': 'y/A.java', 'class_name': 'A', 'method': 'run', 'signature': 'run(java.lang.String)', 'start_line': 12, 'end_line': 18},
+        ]
+        amb_mapping, amb_missing = map_seed_targets(
+            granularity='function',
+            orig_buggy_targets=[orig_target],
+            orig_fixed_targets=[orig_target],
+            orig_deleted_targets=[],
+            seed_buggy_methods=multi_file_seed,
+            seed_fixed_methods=multi_file_seed,
+        )
+        self.assertFalse(amb_mapping['complete'])
+        self.assertEqual(amb_mapping['buggy']['status'], 'ambiguous')
+        self.assertIn('ambiguous_seed_buggy_target_mapping', [m['code'] for m in amb_missing])
+
+    def test_omitted_sibling_overload_in_minimized_seed_maps_cleanly(self):
+        # Regression: when original repo has 3 overloaded constructors/methods and minimized seed
+        # keeps 2 overloads while omitting the 3rd, (file, class_name, method) grouping maps the
+        # kept overloads cleanly without ambiguity or spurious unresolved errors.
+        orig_targets = [
+            {
+                'file': 'src/main/java/spark/resource/ClassPathResource.java',
+                'class_name': 'ClassPathResource',
+                'method': 'ClassPathResource',
+                'signature': 'ClassPathResource(java.lang.String)',
+                'start_line': 50,
+                'end_line': 55,
+            },
+            {
+                'file': 'src/main/java/spark/resource/ClassPathResource.java',
+                'class_name': 'ClassPathResource',
+                'method': 'ClassPathResource',
+                'signature': 'ClassPathResource(java.lang.String,java.lang.ClassLoader)',
+                'start_line': 65,
+                'end_line': 75,
+            },
+            {
+                'file': 'src/main/java/spark/resource/ClassPathResource.java',
+                'class_name': 'ClassPathResource',
+                'method': 'ClassPathResource',
+                'signature': 'ClassPathResource(java.lang.String,java.lang.ClassLoader,java.lang.Class)',
+                'start_line': 90,
+                'end_line': 98,
+            },
+        ]
+        seed_methods = [
+            {
+                'file': 'spark/resource/ClassPathResource.java',
+                'class_name': 'ClassPathResource',
+                'method': 'ClassPathResource',
+                'signature': 'ClassPathResource(java.lang.String)',
+                'start_line': 32,
+                'end_line': 34,
+            },
+            {
+                'file': 'spark/resource/ClassPathResource.java',
+                'class_name': 'ClassPathResource',
+                'method': 'ClassPathResource',
+                'signature': 'ClassPathResource(java.lang.String,java.lang.ClassLoader)',
+                'start_line': 45,
+                'end_line': 53,
+            },
+        ]
+        mapping, missing = map_seed_targets(
+            granularity='function',
+            orig_buggy_targets=orig_targets,
+            orig_fixed_targets=orig_targets,
+            orig_deleted_targets=[],
+            seed_buggy_methods=seed_methods,
+            seed_fixed_methods=seed_methods,
+        )
+        self.assertTrue(mapping['complete'])
+        self.assertEqual(missing, [])
+        self.assertEqual(mapping['buggy']['status'], 'complete')
+        self.assertEqual(len(mapping['buggy']['matched_targets']), 2)
+        self.assertEqual(mapping['buggy']['unresolved_targets'], [])
+        self.assertEqual(mapping['buggy']['ambiguous_targets'], [])
+        self.assertEqual(mapping['fixed']['status'], 'complete')
+        self.assertEqual(len(mapping['fixed']['matched_targets']), 2)
 
 
 class SeedSarifEvaluationTests(unittest.TestCase):

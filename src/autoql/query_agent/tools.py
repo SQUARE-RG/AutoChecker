@@ -19,7 +19,8 @@ import re
 from langchain_core.tools import tool
 
 from autoql.evidence_ast import extract_evidence_ast
-from autoql.runtime import write_json
+from autoql.runtime import write_json, write_text
+from .nodes import validate_query_text
 
 
 JAVA_DOC_COLLECTIONS = (
@@ -278,3 +279,165 @@ class EvidenceAstContext:
                 for evidence_id in dict.fromkeys(evidence_ids))
 
         return [get_evidence_ast]
+
+
+class QueryDraftContext:
+    """Locked single-file draft workspace (<output_dir>/ql/draft.ql) for QueryAgent.
+
+    Exposes ``read_query``, ``write_query``, and ``edit_query`` without any path
+    parameter so the agent can safely write or locally edit the active query
+    candidate without path errors or workspace escape.
+    """
+
+    MAX_READ_LINES = 200
+
+    def __init__(self, output_dir: Path | str):
+        self.output = Path(output_dir)
+        self.draft_path = self.output / 'ql' / 'draft.ql'
+        self.modified = False
+
+    def reset(self, initial_code: str = '') -> None:
+        if initial_code and initial_code.strip():
+            write_text(self.draft_path, initial_code.rstrip('\n') + '\n')
+        elif self.draft_path.exists():
+            try:
+                self.draft_path.unlink()
+            except OSError:
+                write_text(self.draft_path, '')
+        self.modified = False
+
+    def sync_from_state(self, draft_modified: bool) -> None:
+        self.modified = bool(draft_modified)
+
+    def read_current(self) -> str:
+        if not self.draft_path.is_file():
+            return ''
+        return self.draft_path.read_text(encoding='utf-8')
+
+    def read_lines(self, start_line: int = 1, end_line: int = 120) -> str:
+        text = self.read_current()
+        if not text.strip():
+            return 'draft.ql is currently empty. Call write_query(query_code=...) to create it.'
+        lines = text.splitlines()
+        total = len(lines)
+        start = max(1, int(start_line))
+        if start > total:
+            return f'start_line={start} is beyond end of draft.ql ({total} lines).'
+        end = min(total, max(start, int(end_line)), start + self.MAX_READ_LINES - 1)
+        width = len(str(end))
+        body = '\n'.join(f'{ln:>{width}} | {lines[ln - 1]}' for ln in range(start, end + 1))
+        header = f'draft.ql (lines {start}-{end} of {total}):'
+        if end < total:
+            header += f' [use read_query(start_line={end + 1}, end_line={min(total, end + 120)}) for more]'
+        return f'{header}\n{body}'
+
+    def write_draft(self, query_code: str) -> str:
+        try:
+            validated = validate_query_text(query_code)
+        except ValueError as exc:
+            return f'Invalid query (draft.ql NOT updated): {exc}'
+        write_text(self.draft_path, validated)
+        self.modified = True
+        line_count = len(validated.splitlines())
+        return (
+            f'Saved valid draft.ql ({line_count} lines). '
+            'Stop calling tools and reply SUBMIT to compile and verify.'
+        )
+
+    def edit_draft(
+        self,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
+    ) -> str:
+        current = self.read_current()
+        if not current.strip():
+            return 'draft.ql is currently empty. Call write_query(query_code=...) first.'
+        if not isinstance(old_string, str) or not old_string:
+            return 'old_string must be a non-empty string.'
+        if not isinstance(new_string, str):
+            return 'new_string must be a string.'
+        if old_string == new_string:
+            return 'new_string is identical to old_string; no change was made to draft.ql.'
+
+        count = current.count(old_string)
+        if count == 0:
+            return (
+                'old_string not found in draft.ql. '
+                'Call read_query(start_line, end_line) to inspect exact lines and whitespace.'
+            )
+        if count > 1 and not replace_all:
+            return (
+                f'old_string matched {count} occurrences in draft.ql. '
+                'Include more surrounding lines to make it unique, or set replace_all=true.'
+            )
+
+        first_idx = current.find(old_string)
+        replaced = count if replace_all else 1
+        updated = (
+            current.replace(old_string, new_string)
+            if replace_all
+            else current.replace(old_string, new_string, 1)
+        )
+        try:
+            validated = validate_query_text(updated)
+        except ValueError as exc:
+            return f'Edit rejected because resulting draft.ql would be invalid: {exc}'
+
+        write_text(self.draft_path, validated)
+        self.modified = True
+
+        # Render compact context snippet around first replacement for quick confirmation.
+        lines = validated.splitlines()
+        total = len(lines)
+        start_ln = current[:first_idx].count('\n') + 1
+        end_ln = start_ln + max(0, new_string.count('\n'))
+        lo = max(1, start_ln - 3)
+        hi = min(total, end_ln + 3)
+        width = len(str(hi))
+        snippet = '\n'.join(f'{ln:>{width}} | {lines[ln - 1]}' for ln in range(lo, hi + 1))
+        return (
+            f'Updated draft.ql ({total} lines, {replaced} replacement(s)).\n'
+            f'{snippet}\n'
+            'If no further edits are needed, stop calling tools and reply SUBMIT to compile and verify.'
+        )
+
+    def tools(self):
+        @tool
+        def read_query(start_line: int = 1, end_line: int = 120) -> str:
+            """Read numbered lines from the active query file ``draft.ql``.
+
+            Use this during compile_repair or semantic_repair to inspect lines
+            cited by compiler diagnostics before applying ``edit_query``.
+            """
+            return self.read_lines(start_line=start_line, end_line=end_line)
+
+        @tool
+        def write_query(query_code: str) -> str:
+            """Write or replace the complete Java CodeQL query in ``draft.ql``.
+
+            Validates query metadata (``@kind``), ``select`` clause, placeholders,
+            and library boundaries immediately before saving. After a successful
+            write, stop calling tools and reply ``SUBMIT``.
+            """
+            return self.write_draft(query_code)
+
+        @tool
+        def edit_query(
+            old_string: str,
+            new_string: str,
+            replace_all: bool = False,
+        ) -> str:
+            """Apply a targeted search-and-replace edit to ``draft.ql``.
+
+            Prefer this over rewriting the entire query when fixing compiler
+            errors or adjusting specific predicates. ``old_string`` must match
+            exact text in ``draft.ql`` (without line-number prefixes).
+            """
+            return self.edit_draft(
+                old_string=old_string,
+                new_string=new_string,
+                replace_all=replace_all,
+            )
+
+        return [read_query, write_query, edit_query]

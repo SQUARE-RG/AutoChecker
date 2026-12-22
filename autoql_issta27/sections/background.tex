@@ -8,6 +8,7 @@ To illustrate why single-commit validation falls short and how variant-guided te
   % Save the finalized figure as figures/motivating_example.png (or .jpeg / .pdf) without spaces in the filename.
   \includegraphics[width=0.82\textwidth,height=0.68\textheight,keepaspectratio]{motivating_example}
   \caption{Motivating example on \texttt{CVE-2022-25842} (\texttt{alibaba/one-java-agent}, Zip Slip). Code snippets show simplified excerpts from the synthesized Java variant and CodeQL queries ($Q_0$ vs.\ $Q^*$).}
+  \Description{Three-part diagram showing the motivating Zip Slip example CVE-2022-25842: initial rule Q0 with two semantic defects, variant-guided testing exposing a false positive on a safe Java NIO variant, and the refined rule Q* fixing both sink and cross-method barrier predicates.}
   \label{fig:motivating-example}
 \end{figure}
 

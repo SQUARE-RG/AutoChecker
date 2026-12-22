@@ -66,13 +66,21 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
+- write_query: Save and immediately validate the complete Java CodeQL query to the active file `draft.ql` (no path argument needed).
+   Example:
+write_query({"query_code": "/** ... */\nimport java\n..."})
+
+- read_query / edit_query: Inspect numbered lines of `draft.ql` or apply a targeted search-and-replace edit if you want to refine `draft.ql` before submission.
+
 # Notes:
 - For Java CodeQL, Java method invocations are represented by MethodCall.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Return exactly one of two forms.
-If the query can be generated:
+Prefer saving the validated query with `write_query` and then replying simply:
+`SUBMIT`
+
+Alternatively, if you do not use `write_query`, return exactly one complete fenced block:
 
 ```query
 <complete Java CodeQL query>
@@ -85,7 +93,7 @@ If essential source-level evidence is missing:
 
 Use `needs_evidence` only during this initial generation stage, before any candidate query exists, and only when essential source-level information cannot be resolved from the provided context, evidence, or available tools. The reason must identify the missing program relationship or source range. Uncertainty about CodeQL APIs or AST classes is not missing evidence; use the available tools for those questions.
 
-Do not return patches, partial queries, TODOs, unimplemented predicates, or any other text.
+Do not return patches, partial queries, TODOs, or unimplemented predicates.
 """
 
 
@@ -93,14 +101,14 @@ COMPILE_REPAIR_SYSTEM_PROMPT = """You are a CodeQL expert specializing in softwa
 The current Java CodeQL query failed to compile. Use the compiler diagnostics to repair it.
 
 # TASK
-Use the compiler diagnostics to identify and repair the failing parts of the current query while preserving its intended security semantics and analysis approach.
+The failing query is already pre-loaded into the active file `draft.ql` (and shown under `CURRENT COMPLETE QUERY`). Use the compiler diagnostics to identify and repair the failing parts while preserving its intended security semantics and analysis approach.
 
 For each error:
-1. locate the implicated query code;
+1. locate the implicated query code (use `read_query(start_line, end_line)` to inspect lines cited in the diagnostics);
 2. determine whether the problem is syntax, typing, imports, predicates, or API usage;
-3. repair it using supported Java CodeQL APIs.
+3. apply a targeted fix using `edit_query(old_string, new_string)` (avoid rewriting hundreds of untouched lines unless a full rewrite via `write_query` is genuinely required).
 Use `get_evidence_ast` only when the relevant AST structure is unclear, and `search_docs` / `get_doc_detail` when CodeQL API usage needs verification.
-After addressing all reported diagnostics, return the complete repaired query.
+After all reported diagnostics are addressed in `draft.ql`, stop calling tools and reply `SUBMIT`.
 
 # Tools Usage
 -  get_evidence_ast: get the Java CodeQL AST for one or more evidence ranges to understand the actual AST classes and parent/child relationships.
@@ -126,12 +134,19 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
+- read_query: Read numbered lines from `draft.ql` around a compiler error line (e.g., `read_query({"start_line": 250, "end_line": 290})`).
+- edit_query: Apply a targeted search-and-replace edit to `draft.ql` (e.g., `edit_query({"old_string": "...", "new_string": "..."})`). Do not include line-number prefixes in `old_string`.
+- write_query: Replace the entire contents of `draft.ql` only when a broad structural rewrite is needed.
+
 # Note
-Do not hard-code project-specific file names, outer business class/method/variable names, locations, commit IDs, or CVE IDs, and preserve interprocedural/generalizable semantics while repairing compilation errors. Return one complete repaired query, not a patch or fragment.
+Do not hard-code project-specific file names, outer business class/method/variable names, locations, commit IDs, or CVE IDs, and preserve interprocedural/generalizable semantics while repairing compilation errors.
 For Java CodeQL, method invocations are represented by MethodCall; MethodAccess is not a valid Java CodeQL type.
 
 # OUTPUT FORMAT
-Return exactly:
+Preferred: apply your fix to `draft.ql` via `edit_query` (or `write_query`), then stop calling tools and reply:
+`SUBMIT`
+
+Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:
 
 ```query
 <complete Java CodeQL query>
@@ -208,12 +223,17 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
+- read_query / edit_query / write_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` for targeted predicate/source/sink/barrier fixes (or `write_query` for full structural rewrites), then stop calling tools and reply `SUBMIT`.
+
 # Notes:
 - For Java CodeQL, Java method invocations are represented by `MethodCall`.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Return exactly:
+Preferred: update `draft.ql` via `edit_query` or `write_query`, then stop calling tools and reply:
+`SUBMIT`
+
+Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:
 
 ```query
 <complete repaired Java CodeQL query>
@@ -283,12 +303,17 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
+- read_query / edit_query / write_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` for targeted predicate/source/sink/barrier fixes (or `write_query` for full structural rewrites), then stop calling tools and reply `SUBMIT`.
+
 # Notes:
 - For Java CodeQL, Java method invocations are represented by `MethodCall`.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Return exactly:
+Preferred: update `draft.ql` via `edit_query` or `write_query`, then stop calling tools and reply:
+`SUBMIT`
+
+Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:
 
 ```query
 <complete repaired Java CodeQL query>

@@ -3,19 +3,26 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
+import time
 from typing import Any
 
-from langchain_core.messages import HumanMessage, ToolMessage, messages_to_dict
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messages_to_dict
 from langgraph.graph import StateGraph, START, END
 
 from autoql.runtime import BudgetExceeded, remaining, write_json, write_text
 from autoql.timing import timed, timing_span
-from .nodes import extract_needs_evidence, extract_query
+from .nodes import extract_needs_evidence, extract_query, validate_query_text
 from .prompt_renderer import render
 from .semantic_report import build_semantic_report
 from .state import QueryState
-from .tools import EvidenceAstContext
+from .tools import EvidenceAstContext, QueryDraftContext
+
+_RAW_DSML_TOOL_MARKUP_RE = re.compile(
+    r'<[|｜]+DSML[|｜]+\s*(?:calls|invoke|function_calls)\b',
+    re.IGNORECASE,
+)
 
 
 def _orig_non_target_alert_count(evaluation: dict[str, Any] | None) -> int:
@@ -99,11 +106,46 @@ def _best_public_summary(best: dict[str, Any] | None) -> dict[str, Any] | None:
 def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=None, variant_gate=None):
     output = Path(task.output_dir)
     ast_context = EvidenceAstContext(task, spec, limits)
-    tools = retrieval.tools() + ast_context.tools()
+    draft_context = QueryDraftContext(output)
+    retrieval_tools = retrieval.tools() + ast_context.tools()
+    draft_tools = draft_context.tools()
+    tools = retrieval_tools + draft_tools
     by_name = {t.name: t for t in tools}
+    retrieval_tool_names = {t.name for t in retrieval_tools}
+    draft_tool_names = {t.name for t in draft_tools}
+    max_draft_tool_calls = max(12, limits.query_tool_calls_per_attempt)
+    max_attempt_model_calls = (
+        limits.query_model_calls_per_attempt + limits.query_parse_retries
+    )
 
-    effective_max_semantic_repairs = limits.max_semantic_repairs
-    effective_max_query_attempts = limits.max_query_attempts
+    def _is_gen_stage(state: dict[str, Any]) -> bool:
+        return state.get('workflow_stage') == 'generalization'
+
+    def _stage_limits(state: dict[str, Any]) -> tuple[int, int, int]:
+        if _is_gen_stage(state):
+            return (
+                limits.generalization_max_query_attempts,
+                limits.generalization_max_compile_repairs,
+                limits.generalization_max_semantic_repairs,
+            )
+        return (
+            limits.max_query_attempts,
+            limits.max_compile_repairs,
+            limits.max_semantic_repairs,
+        )
+
+    def _stage_counts(state: dict[str, Any]) -> tuple[int, int, int]:
+        if _is_gen_stage(state):
+            return (
+                int(state.get('gen_attempts', 0)),
+                int(state.get('gen_compile_repairs', 0)),
+                int(state.get('gen_semantic_repairs', 0)),
+            )
+        return (
+            int(state.get('candidate_count', state.get('attempt', 0))),
+            int(state.get('compile_repairs', 0)),
+            int(state.get('semantic_repairs', 0)),
+        )
 
     def persist(state):
         serial = dict(state)
@@ -148,17 +190,16 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
         }
 
     def prep(state):
-        candidate_count = state.get('candidate_count', state.get('attempt', 0))
         phase = state.get('generation_phase', 'initial')
-        if candidate_count >= effective_max_query_attempts:
+        cur_attempts, cur_compile, cur_semantic = _stage_counts(state)
+        max_attempts, max_compile, max_semantic = _stage_limits(state)
+        if cur_attempts >= max_attempts:
             return _finish_with_best_or_exhausted(
                 state, stop_reason_if_best='max_attempts_reached_fallback')
-        if (phase == 'compile_repair' and
-                state['compile_repairs'] >= limits.max_compile_repairs):
+        if phase == 'compile_repair' and cur_compile >= max_compile:
             return _finish_with_best_or_exhausted(
                 state, stop_reason_if_best='compile_budget_exhausted_fallback')
-        if (phase == 'semantic_repair' and
-                state['semantic_repairs'] >= effective_max_semantic_repairs):
+        if phase == 'semantic_repair' and cur_semantic >= max_semantic:
             return _finish_with_best_or_exhausted(
                 state, stop_reason_if_best='max_semantic_repairs_reached')
 
@@ -170,12 +211,17 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
         ):
             base_code = state['best_query']['query_code']
 
+        draft_context.reset('' if phase == 'initial' else base_code)
+
         return {
             'messages': render(
                 spec, base_code, state.get('feedback', ''),
                 retrieval.summaries(), phase),
             'calls': 0,
             'tool_calls': 0,
+            'retrieval_tool_calls': 0,
+            'draft_tool_calls': 0,
+            'draft_modified': False,
             'parse_retries': 0,
             'use_best_as_repair_base': False,
             'route': 'model',
@@ -183,42 +229,169 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
 
     def model(state):
         remaining(llm.deadline, 1)
-        if state['calls'] >= limits.query_model_calls_per_attempt:
+        draft_modified = bool(state.get('draft_modified', False))
+        if state['calls'] >= max_attempt_model_calls:
+            if draft_modified and draft_context.read_current().strip():
+                return {'route': 'extract'}
             return _finish_with_best_or_exhausted(
                 state, stop_reason_if_best='model_calls_per_attempt_fallback')
-        available = tools if state['calls'] < limits.query_model_calls_per_attempt - 1 and state['tool_calls'] < limits.query_tool_calls_per_attempt else []
+
+        retrieval_used = state.get('retrieval_tool_calls', state.get('tool_calls', 0))
+        draft_used = state.get('draft_tool_calls', 0)
+        in_parse_retry = state.get('parse_retries', 0) > 0
+        can_draft = draft_used < max_draft_tool_calls
+        can_retrieve = (
+            not in_parse_retry
+            and state['calls'] < limits.query_model_calls_per_attempt - 1
+            and retrieval_used < limits.query_tool_calls_per_attempt
+        )
+        has_draft_text = bool(draft_context.read_current().strip())
+        write_only_tools = [
+            t for t in draft_tools
+            if t.name == 'write_query' or (has_draft_text and t.name == 'edit_query')
+        ]
+
         messages = state['messages']
-        if not available:
-            messages = messages + [HumanMessage(
-                content='Retrieval budget closed. Return the complete query now.')]
+        if in_parse_retry:
+            available = write_only_tools if can_draft else []
+        elif can_retrieve:
+            available = retrieval_tools + (draft_tools if can_draft else [])
+        else:
+            if draft_modified:
+                available = draft_tools if can_draft else []
+                if can_draft:
+                    messages = messages + [HumanMessage(
+                        content=(
+                            'Retrieval budget closed. Your query is already saved in draft.ql; '
+                            'finish any final edit via edit_query/write_query or reply SUBMIT now '
+                            'to compile and verify it.'
+                        ))]
+                else:
+                    messages = messages + [HumanMessage(
+                        content=(
+                            'Retrieval budget closed. Your query is already saved in draft.ql; '
+                            'reply SUBMIT now to compile and verify it.'
+                        ))]
+            elif can_draft:
+                available = write_only_tools
+                messages = messages + [HumanMessage(
+                    content=(
+                        'Retrieval budget closed. Call write_query/edit_query now '
+                        'or return one complete ```query fenced block.'
+                    ))]
+            else:
+                available = []
+                messages = messages + [HumanMessage(
+                    content='Retrieval budget closed. Return the complete query now.')]
+
         # Reserve before invoking: a crash/restart must not replenish this attempt's calls.
         persist({**state, 'messages': messages, 'calls': state['calls'] + 1, 'route': 'model'})
-        response = llm.call(messages, available, 'query')
+        llm_phase = 'query_generalization' if _is_gen_stage(state) else 'query'
+        response = llm.call(messages, available, llm_phase)
         updated = {'messages': messages + [response], 'calls': state['calls'] + 1,
                    'route': 'tools' if response.tool_calls else 'extract'}
         persist({**state, **updated})
         return updated
 
     def call_tools(state):
-        responses, count = [], state['tool_calls']
+        responses = []
+        retrieval_used = state.get('retrieval_tool_calls', state.get('tool_calls', 0))
+        draft_used = state.get('draft_tool_calls', 0)
+        draft_context.sync_from_state(bool(state.get('draft_modified', False)))
         for call in state['messages'][-1].tool_calls:
-            if count >= limits.query_tool_calls_per_attempt or call['name'] not in by_name:
-                text = 'Tool unavailable or budget exhausted; submit the query.'
+            name = call['name']
+            if name not in by_name:
+                text = 'Tool unavailable; call write_query/edit_query or submit the query.'
+            elif name in retrieval_tool_names:
+                if retrieval_used >= limits.query_tool_calls_per_attempt:
+                    text = (
+                        'Retrieval tool budget exhausted; call write_query/edit_query '
+                        'or return the complete query.'
+                    )
+                else:
+                    retrieval_used += 1
+                    persist({
+                        **state,
+                        'retrieval_tool_calls': retrieval_used,
+                        'draft_tool_calls': draft_used,
+                        'tool_calls': retrieval_used + draft_used,
+                        'route': 'tools',
+                    })
+                    try:
+                        text = by_name[name].invoke(call['args'])
+                    except Exception as exc:
+                        text = 'Retrieval failed: ' + type(exc).__name__
+            elif name in draft_tool_names:
+                if draft_used >= max_draft_tool_calls:
+                    text = 'Draft tool budget exhausted; reply SUBMIT or return the complete query.'
+                else:
+                    draft_used += 1
+                    persist({
+                        **state,
+                        'retrieval_tool_calls': retrieval_used,
+                        'draft_tool_calls': draft_used,
+                        'tool_calls': retrieval_used + draft_used,
+                        'route': 'tools',
+                    })
+                    try:
+                        text = by_name[name].invoke(call['args'])
+                    except Exception as exc:
+                        text = 'Draft edit failed: ' + type(exc).__name__
             else:
-                count += 1
-                persist({**state, 'tool_calls': count, 'route': 'tools'})
-                try:
-                    text = by_name[call['name']].invoke(call['args'])
-                except Exception as exc:
-                    text = 'Retrieval failed: ' + type(exc).__name__
+                text = 'Tool unavailable; submit the query.'
             responses.append(ToolMessage(content=text, tool_call_id=call['id']))
-        return {'messages': state['messages'] + responses, 'tool_calls': count, 'route': 'model'}
+
+        modified = draft_context.modified
+        next_route = (
+            'extract'
+            if modified and state['calls'] >= max_attempt_model_calls
+            else 'model'
+        )
+        return {
+            'messages': state['messages'] + responses,
+            'retrieval_tool_calls': retrieval_used,
+            'draft_tool_calls': draft_used,
+            'tool_calls': retrieval_used + draft_used,
+            'draft_modified': modified,
+            'route': next_route,
+        }
 
     def extract(state):
-        text = state['messages'][-1].content
-        try:
-            evidence_request = extract_needs_evidence(text)
-        except ValueError:
+        last_msg = state['messages'][-1]
+        text = last_msg.content if isinstance(last_msg.content, str) else str(last_msg.content or '')
+        draft_modified = bool(state.get('draft_modified', False))
+        draft_context.sync_from_state(draft_modified)
+        if (
+            isinstance(last_msg, AIMessage)
+            and not getattr(last_msg, 'tool_calls', None)
+            and _RAW_DSML_TOOL_MARKUP_RE.search(text)
+        ):
+            error = (
+                'Your previous response emitted raw DSML tool-call markup as plain text '
+                'instead of invoking a structured tool call, so the edit was NOT applied to draft.ql. '
+                'Re-issue the edit using a proper structured tool call (edit_query/write_query), '
+                'or reply SUBMIT only after draft.ql contains the complete fix.'
+            )
+            if (state['parse_retries'] < limits.query_parse_retries and
+                    state['calls'] < max_attempt_model_calls):
+                return {
+                    'messages': state['messages'] + [HumanMessage(content=error)],
+                    'parse_retries': state['parse_retries'] + 1,
+                    'route': 'model',
+                }
+            # If draft.ql already has saved edits, fall through and let compile/verify
+            # evaluate it (entering normal compile_repair if needed) instead of aborting
+            # the entire CVE with budget_exhausted.
+            if not (draft_modified and draft_context.read_current().strip()):
+                return _finish_with_best_or_exhausted(
+                    state, stop_reason_if_best='parse_budget_fallback',
+                    extra_updates={'feedback': error})
+        if not draft_modified:
+            try:
+                evidence_request = extract_needs_evidence(text)
+            except ValueError:
+                evidence_request = None
+        else:
             evidence_request = None
         if evidence_request is not None:
             phase = state.get('generation_phase', 'initial')
@@ -243,22 +416,30 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 }
             error = (
                 f'needs_evidence is not allowed during {phase}. '
-                'Return exactly one complete ```query fenced block without '
-                'additional text.')
+                'Update draft.ql via write_query/edit_query or return exactly one '
+                'complete ```query fenced block without additional text.')
             if (state['parse_retries'] < limits.query_parse_retries and
-                    state['calls'] < limits.query_model_calls_per_attempt):
+                    state['calls'] < max_attempt_model_calls):
                 return {
                     'messages': state['messages'] + [HumanMessage(content=error)],
                     'parse_retries': state['parse_retries'] + 1,
                     'route': 'model',
                 }
-            return _finish_with_best_or_exhausted(
-                state, stop_reason_if_best='parse_budget_fallback',
-                extra_updates={'feedback': error})
+            # If draft.ql already has saved edits, fall through and let compile/verify
+            # evaluate it (entering normal compile_repair if needed) instead of aborting
+            # the entire CVE with budget_exhausted.
+            if not (draft_modified and draft_context.read_current().strip()):
+                return _finish_with_best_or_exhausted(
+                    state, stop_reason_if_best='parse_budget_fallback',
+                    extra_updates={'feedback': error})
         try:
-            query = extract_query(text)
+            if draft_modified:
+                query = validate_query_text(draft_context.read_current())
+            else:
+                query = extract_query(text)
         except ValueError as exc:
-            if state['parse_retries'] < limits.query_parse_retries and state['calls'] < limits.query_model_calls_per_attempt:
+            if (state['parse_retries'] < limits.query_parse_retries and
+                    state['calls'] < max_attempt_model_calls):
                 return {'messages': state['messages'] + [HumanMessage(content=str(exc))],
                         'parse_retries': state['parse_retries'] + 1, 'route': 'model'}
             return _finish_with_best_or_exhausted(
@@ -276,12 +457,19 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             'query_path': str(query_path),
             'candidate_count': candidate_count,
             'attempt': candidate_count,
+            'draft_modified': False,
             'route': 'compile',
         }
         if phase == 'compile_repair':
             updates['compile_repairs'] = state['compile_repairs'] + 1
         elif phase == 'semantic_repair':
             updates['semantic_repairs'] = state['semantic_repairs'] + 1
+        if _is_gen_stage(state):
+            updates['gen_attempts'] = int(state.get('gen_attempts', 0)) + 1
+            if phase == 'compile_repair':
+                updates['gen_compile_repairs'] = int(state.get('gen_compile_repairs', 0)) + 1
+            elif phase == 'semantic_repair':
+                updates['gen_semantic_repairs'] = int(state.get('gen_semantic_repairs', 0)) + 1
         return updates
 
     def compile_node(state):
@@ -289,14 +477,23 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
         result = codeql.compile(state['query_path'], candidate)
         if result['returncode'] == 0:
             return {'last_compilable_query': state['query_code'], 'route': 'verify'}
-        if state['compile_repairs'] >= limits.max_compile_repairs:
-            return _finish_with_best_or_exhausted(
-                state, stop_reason_if_best='compile_budget_exhausted_fallback')
         feedback = '\n\n'.join(
             text.strip()
             for text in (result.get('stderr', ''), result.get('stdout', ''))
             if text.strip()
         ) or 'CodeQL compilation failed without diagnostic output.'
+        if state.get('resume_from_q0_mode') and state.get('best_query') is None:
+            return {
+                'final_status': 'needs_review',
+                'stop_reason': 'resume_q0_compile_failed',
+                'feedback': feedback,
+                'route': 'finish',
+            }
+        _, cur_compile, _ = _stage_counts(state)
+        _, max_compile, _ = _stage_limits(state)
+        if cur_compile >= max_compile:
+            return _finish_with_best_or_exhausted(
+                state, stop_reason_if_best='compile_budget_exhausted_fallback')
         return {
             'generation_phase': 'compile_repair',
             'feedback': feedback,
@@ -307,8 +504,55 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
 
     def verify(state):
         candidate = state['candidate_count']
-        old, old_run = codeql.analyze(task.buggy_db_path, state['query_path'], 'buggy', candidate)
-        new, new_run = codeql.analyze(task.fixed_db_path, state['query_path'], 'fixed', candidate)
+        timed_out_side = None
+        timeout_exc = None
+        try:
+            old, old_run = codeql.analyze(task.buggy_db_path, state['query_path'], 'buggy', candidate)
+        except subprocess.TimeoutExpired as exc:
+            timed_out_side = 'buggy'
+            timeout_exc = exc
+        if timeout_exc is None:
+            try:
+                new, new_run = codeql.analyze(task.fixed_db_path, state['query_path'], 'fixed', candidate)
+            except subprocess.TimeoutExpired as exc:
+                timed_out_side = 'fixed'
+                timeout_exc = exc
+        if timeout_exc is not None:
+            raw_deadline = getattr(llm, 'deadline', None)
+            wall_left = float('inf') if raw_deadline is None else (raw_deadline - time.time())
+            _, _, cur_semantic = _stage_counts(state)
+            _, _, max_semantic = _stage_limits(state)
+            if (
+                state.get('best_query') is not None
+                or state.get('resume_from_q0_mode')
+                or cur_semantic >= max_semantic
+                or wall_left <= 15
+            ):
+                raise timeout_exc
+            timeout_val = getattr(timeout_exc, 'timeout', limits.database_run_timeout_seconds)
+            timeout_fb = (
+                f'[Query Execution Timeout] Candidate {candidate} exceeded the per-database CodeQL '
+                f'analysis timeout ({timeout_val}s) while scanning the original {timed_out_side} database '
+                'and produced no usable results.\n'
+                'Simplify and optimize the query to eliminate evaluation blowup:\n'
+                '- Avoid nested transitive closures (e.g., `getAChildExpr*()` / `getAChildExpr+()` inside `not exists(...)`) '
+                'and unconstrained Cartesian products across AST nodes.\n'
+                '- Restrict `isSource`, `isSink`, `isBarrier`, and helper predicates to the specific relevant APIs/types '
+                'instead of scanning all expressions or strings in the repository.\n'
+                '- Prefer standard CodeQL `Guards` / `DataFlow` / `TaintTracking` primitives over hand-rolled recursive AST walkers.'
+            )
+            write_text(
+                output / 'attempts' / str(candidate) / 'timeout_feedback.txt',
+                timeout_fb,
+            )
+            return {
+                'generation_phase': 'semantic_repair',
+                'feedback': timeout_fb,
+                'history': state['history'] + [
+                    f'Candidate {candidate}: {timed_out_side} database analysis timed out ({timeout_val}s)'
+                ],
+                'route': 'prep',
+            }
         with timing_span('query.evaluate', attempt=candidate):
             result = evaluator.evaluate(old, new)
         result['runs'] = {'buggy': old_run, 'fixed': new_run}
@@ -325,9 +569,12 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     'route': 'finish',
                 }
 
-            updates: dict[str, Any] = {'evaluation': result}
+            updates: dict[str, Any] = {
+                'evaluation': result,
+                'workflow_stage': 'generalization',
+            }
 
-            # Backup the very first query that passes the original repo (baseline ablation copy)
+            # Backup the very first query that passes the original repo (baseline ablation copy Q0)
             orig_nt = _orig_non_target_alert_count(result)
             target_only_path = state.get('target_only_verified_path')
             if not target_only_path:
@@ -335,10 +582,19 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 write_text(t_path, state['query_code'])
                 target_only_path = str(t_path)
                 updates['target_only_verified_path'] = target_only_path
+                updates['q0_candidate'] = candidate
+                updates['baseline_orig_non_target_alerts'] = orig_nt
+                base_nt = orig_nt
+            elif state.get('baseline_orig_non_target_alerts') is None:
+                # e.g. --resume-from-q0 pre-populated target_only_verified_path before verifying Q0
+                updates['q0_candidate'] = state.get('q0_candidate') or candidate
                 updates['baseline_orig_non_target_alerts'] = orig_nt
                 base_nt = orig_nt
             else:
-                base_nt = int(state.get('baseline_orig_non_target_alerts', orig_nt))
+                base_nt = int(state['baseline_orig_non_target_alerts'])
+
+            gen_semantic = int(state.get('gen_semantic_repairs', 0))
+            gen_max_semantic = limits.generalization_max_semantic_repairs
 
             prior_best = state.get('best_query')
             best = prior_best
@@ -356,7 +612,7 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 if stagnant >= limits.early_stop_stagnant_rounds:
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
-                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                if gen_semantic >= gen_max_semantic:
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
                 explosion_fb = (
@@ -459,8 +715,8 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
 
-                # Stop Point 3: Max semantic repairs reached -> output best_query
-                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                # Stop Point 3: Max Stage 2 semantic repairs reached -> output best_query
+                if gen_semantic >= gen_max_semantic:
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
 
@@ -494,7 +750,7 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='early_stop_stagnation', extra_updates=updates)
 
-                if state['semantic_repairs'] >= effective_max_semantic_repairs:
+                if gen_semantic >= gen_max_semantic:
                     return _finish_with_best_or_exhausted(
                         state, stop_reason_if_best='max_semantic_repairs_reached', extra_updates=updates)
 
@@ -527,6 +783,15 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             return {'evaluation': result, 'final_status': 'needs_review', 'route': 'finish'}
 
         prior_best = state.get('best_query')
+        if state.get('resume_from_q0_mode') and prior_best is None:
+            return {
+                'evaluation': result,
+                'final_status': 'needs_review',
+                'stop_reason': 'resume_q0_not_verified',
+                'feedback': 'Supplied Q0 query failed original repository verification.',
+                'route': 'finish',
+            }
+
         stagnant = int(state.get('stagnant_rounds', 0))
         if prior_best is not None:
             stagnant += 1
@@ -537,7 +802,9 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     extra_updates={'stagnant_rounds': stagnant, 'best_query': prior_best},
                 )
 
-        if state['semantic_repairs'] >= effective_max_semantic_repairs:
+        _, _, cur_semantic = _stage_counts(state)
+        _, _, max_semantic = _stage_limits(state)
+        if cur_semantic >= max_semantic:
             return _finish_with_best_or_exhausted(
                 state,
                 stop_reason_if_best='max_semantic_repairs_reached',
@@ -578,10 +845,15 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                 write_json(output / 'generalization_summary.json', {
                     'final_status': state.get('final_status'),
                     'stop_reason': state.get('stop_reason'),
+                    'workflow_stage': state.get('workflow_stage', 'generalization'),
+                    'q0_candidate': state.get('q0_candidate'),
                     'stagnant_rounds': state.get('stagnant_rounds', 0),
                     'semantic_repairs': state.get('semantic_repairs', 0),
                     'compile_repairs': state.get('compile_repairs', 0),
                     'candidate_count': state.get('candidate_count', 0),
+                    'gen_attempts': state.get('gen_attempts', 0),
+                    'gen_semantic_repairs': state.get('gen_semantic_repairs', 0),
+                    'gen_compile_repairs': state.get('gen_compile_repairs', 0),
                     'target_only_verified_path': state.get('target_only_verified_path'),
                     'best_query': _best_public_summary(best),
                     'seed_lock': state.get('seed_lock'),
@@ -602,14 +874,24 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
     start = dict(initial or {})
     start.setdefault('candidate_count', start.get('attempt', 0))
     start.setdefault('attempt', start['candidate_count'])
+    start.setdefault('q0_candidate', 0)
+    start.setdefault('workflow_stage', 'generalization' if start.get('best_query') is not None else 'q0_synthesis')
+    start.setdefault('resume_from_q0_mode', False)
     start.setdefault('compile_repairs', 0)
     start.setdefault('semantic_repairs', 0)
+    start.setdefault('gen_attempts', 0)
+    start.setdefault('gen_compile_repairs', 0)
+    start.setdefault('gen_semantic_repairs', 0)
     start.setdefault('stagnant_rounds', 0)
     start.setdefault('evidence_request_count', 0)
     start.setdefault('history', [])
     start.setdefault('query_code', '')
     start.setdefault('best_query', None)
     start.setdefault('use_best_as_repair_base', False)
+    start.setdefault('retrieval_tool_calls', start.get('tool_calls', 0))
+    start.setdefault('draft_tool_calls', 0)
+    start.setdefault('draft_modified', False)
+    draft_context.sync_from_state(bool(start.get('draft_modified', False)))
     if 'generation_phase' not in start:
         last_event = start['history'][-1] if start['history'] else ''
         if 'compilation failed' in last_event:
@@ -651,10 +933,15 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                         'final_status': recovered.get('final_status'),
                         'stop_reason': recovered.get('stop_reason'),
                         'budget_interrupted_reason': str(exc),
+                        'workflow_stage': recovered.get('workflow_stage', 'generalization'),
+                        'q0_candidate': recovered.get('q0_candidate'),
                         'stagnant_rounds': recovered.get('stagnant_rounds', 0),
                         'semantic_repairs': recovered.get('semantic_repairs', 0),
                         'compile_repairs': recovered.get('compile_repairs', 0),
                         'candidate_count': recovered.get('candidate_count', 0),
+                        'gen_attempts': recovered.get('gen_attempts', 0),
+                        'gen_semantic_repairs': recovered.get('gen_semantic_repairs', 0),
+                        'gen_compile_repairs': recovered.get('gen_compile_repairs', 0),
                         'target_only_verified_path': recovered.get('target_only_verified_path'),
                         'best_query': _best_public_summary(best),
                         'seed_lock': recovered.get('seed_lock'),
