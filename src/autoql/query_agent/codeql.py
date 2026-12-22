@@ -5,8 +5,14 @@ from pathlib import Path
 import subprocess
 import os
 import signal
+import time
 
 from autoql.runtime import command, remaining, write_json, write_text
+from autoql.thread_limits import (
+    TRANSIENT_RESOURCE_RETRY_DELAYS,
+    is_transient_resource_error,
+    with_codeql_jvm_args,
+)
 from autoql.timing import timed
 
 
@@ -44,20 +50,44 @@ class CodeQL:
 
     @timed(lambda self, args, label, *a, **kw: 'codeql.' + label)
     def run(self, args, label, timeout, strict=False):
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, start_new_session=True)
-        try:
-            stdout, stderr = process.communicate(timeout=remaining(self.deadline, timeout))
-        except BaseException:
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, stderr = process.communicate()
-            write_json(self.output / 'codeql_logs' / (label + '.json'),
-                {'returncode': process.returncode, 'stdout': stdout, 'stderr': stderr, 'interrupted': True})
-            raise
-        value = {'returncode': process.returncode, 'stdout': stdout, 'stderr': stderr}
+        effective_args = with_codeql_jvm_args(args)
+        delays = TRANSIENT_RESOURCE_RETRY_DELAYS
+        value = None
+        for attempt in range(len(delays) + 1):
+            try:
+                process = subprocess.Popen(
+                    effective_args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, start_new_session=True,
+                )
+            except BlockingIOError:
+                if attempt < len(delays):
+                    sleep_s = min(delays[attempt], remaining(self.deadline, delays[attempt]))
+                    time.sleep(sleep_s)
+                    continue
+                raise
+            try:
+                stdout, stderr = process.communicate(timeout=remaining(self.deadline, timeout))
+            except BaseException:
+                os.killpg(process.pid, signal.SIGKILL)
+                stdout, stderr = process.communicate()
+                write_json(self.output / 'codeql_logs' / (label + '.json'),
+                    {'returncode': process.returncode, 'stdout': stdout, 'stderr': stderr, 'interrupted': True})
+                raise
+            value = {'returncode': process.returncode, 'stdout': stdout, 'stderr': stderr}
+            if attempt > 0:
+                value['retries'] = attempt
+            if (
+                process.returncode != 0
+                and attempt < len(delays)
+                and is_transient_resource_error(stdout + '\n' + stderr)
+            ):
+                sleep_s = min(delays[attempt], remaining(self.deadline, delays[attempt]))
+                time.sleep(sleep_s)
+                continue
+            break
         write_json(self.output / 'codeql_logs' / (label + '.json'), value)
-        if strict and process.returncode:
-            raise RuntimeError('CodeQL infrastructure/extraction failure: ' + stderr[-5000:])
+        if strict and value['returncode']:
+            raise RuntimeError('CodeQL infrastructure/extraction failure: ' + value['stderr'][-5000:])
         return value
 
     def compile(self, query, attempt):

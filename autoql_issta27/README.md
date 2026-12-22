@@ -2,7 +2,7 @@
 
 | 章节 | 文件 | 简称 | 建议篇幅 | 实验结果无关部分 | 实验结果相关部分 |
 | --- | --- | --- | :---: | --- | --- |
-| 0 | `main.tex` + `abstract.tex` | Title + Abstract + CCS/Keywords | ~0.4 页 | ✅Ready（格式已对齐 `acmart` v2.22） | 🗂️Queued（待实验数据定稿后补齐） |
+| 0 | `main.tex` + `abstract.tex` | Title + Abstract + CCS/Keywords | ~0.5 页 | ✅Ready（格式已对齐 `acmart` v2.22，前两段 215 词已人工定稿） | 🗂️Queued（待补第 3 段实验结果，预算 45–60 词） |
 | 1 | `introduction.tex` | Introduction | ~1.6 页 | ✅Ready（末期需与第 4 章术语对齐） | 🗂️Queued（待补实验结论段） |
 | 2 | `background.tex` | Motivating Example | ~2.0 页 | ✅Ready（示例图 🕛Scheduled 人工重画，需适当压缩占页） | / |
 | 3 | `strategies.tex` | Problem Formalization & Principled Variant Strategies | ~3.5 页 | ✅Ready（后续需配合 18 页上限做紧凑排版） | / |

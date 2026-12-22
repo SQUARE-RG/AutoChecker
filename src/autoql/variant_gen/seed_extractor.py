@@ -440,7 +440,8 @@ def resolve_maven_worktree_classpath(
     if not mvn or not plugin_ver:
         return []
 
-    env = dict(os.environ)
+    from autoql.thread_limits import with_maven_jvm_env
+    env = with_maven_jvm_env(dict(os.environ))
     javac_path, _ = resolve_javac_for_jdk(jdk_major)
     if javac_path and os.path.isabs(javac_path):
         jhome = Path(javac_path).resolve().parent.parent

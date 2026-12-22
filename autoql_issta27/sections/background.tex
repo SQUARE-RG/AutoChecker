@@ -1,48 +1,58 @@
 \section{Motivating Example}
 \label{sec:motivation}
 
-To illustrate why single-commit validation falls short and how variant-guided testing drives genuine semantic generalization, we walk through a real vulnerability from our evaluation: \texttt{CVE-2022-25842} in \texttt{alibaba/one-java-agent}, a Zip Slip path traversal flaw (CWE-022). Figure~\ref{fig:motivating-example} summarizes the initial rule $Q_0$, the variant-guided diagnosis, and the generalized rule $Q^*$.
+We illustrate why single-commit validation falls short and how variant-guided refinement drives genuine generalization using \texttt{CVE-2022-25842} in \texttt{alibaba/one-java-agent}, a Zip Slip path traversal vulnerability (CWE-022). Figure~\ref{fig:motivating-example} summarizes the initial rule $Q_0$, the variant-guided diagnosis, and the refined rule $Q^*$.
 
-\begin{figure}[t!]
+\begin{figure}[h!]
   \centering
-  % Save the finalized figure as figures/motivating_example.png (or .jpeg / .pdf) without spaces in the filename.
-  \includegraphics[width=0.82\textwidth,height=0.68\textheight,keepaspectratio]{motivating_example}
+  \includegraphics[width=0.92\textwidth]{motivating_example.pdf}
   \caption{Motivating example on \texttt{CVE-2022-25842} (\texttt{alibaba/one-java-agent}, Zip Slip). Code snippets show simplified excerpts from the synthesized Java variant and CodeQL queries ($Q_0$ vs.\ $Q^*$).}
   \Description{Three-part diagram showing the motivating Zip Slip example CVE-2022-25842: initial rule Q0 with two semantic defects, variant-guided testing exposing a false positive on a safe Java NIO variant, and the refined rule Q* fixing both sink and cross-method barrier predicates.}
   \label{fig:motivating-example}
 \end{figure}
 
 \paragraph{Untested Defects in $Q_0$.}
-In the vulnerable \texttt{one-java-agent} revision, \texttt{IOUtils.unzip} loops over archive entries, reads each untrusted entry name via \texttt{entry.getName()}, combines it with the extraction root (\texttt{new File(dir, name)}), and streams the entry bytes into a \texttt{FileOutputStream} without verifying that the destination stays inside the extraction directory (Figure~\ref{fig:motivating-example}(a), left). To fix the vulnerability, the patch removes \texttt{IOUtils.unzip} entirely instead of adding a path check.
+In the vulnerable revision of \texttt{one-java-agent}, \texttt{IOUtils.unzip} passes an untrusted archive entry name (\texttt{entry.getName()}) into \texttt{new File(dir, name)} and writes to it via \texttt{FileOutputStream} without verifying path containment (Figure~\ref{fig:motivating-example}(a)). The patch removes \texttt{IOUtils.unzip} entirely instead of adding a path check.
 
-Under single-commit validation, any candidate rule that flags \texttt{IOUtils.unzip} before the patch and stays silent afterward passes verification. This weak oracle fails in two ways. If a synthesis agent takes shortcuts, it can pass by hardcoding project-specific method names or matching only \texttt{java.io} constructors. Even when explicitly instructed to generalize beyond the target patch, prompting alone cannot ensure semantic correctness. Aiming to produce a general Zip Slip (CWE-022) rule for real Java projects, the agent draws on its knowledge of the Java ecosystem to cover equivalent standard-library file APIs---extending the initial taint-tracking rule $Q_0$ from legacy \texttt{java.io.File} to modern \texttt{java.nio.file} APIs (\texttt{Path} and \texttt{Files})---and to model standard path-containment guards. However, because \texttt{one-java-agent} never invokes \texttt{java.nio.file} and its fix removes \texttt{IOUtils.unzip} without adding any validation, both generalized parts of $Q_0$ are written without executable feedback and are never exercised during single-commit validation. As a result, $Q_0$ passes cleanly (\texttt{vul=1, fix=0}, with zero unrelated alerts) despite harboring two concrete semantic defects (Figure~\ref{fig:motivating-example}(a), right):
+Even when an LLM agent avoids superficial shortcuts and tries to generalize $Q_0$---extending it from \texttt{java.io.File} to \texttt{java.nio.file} APIs and modeling path-containment guards---single-commit validation never exercises either part, because \texttt{one-java-agent} neither invokes Java NIO nor adds a guard. As a result, $Q_0$ passes cleanly (\texttt{vul=1, fix=0}, zero unrelated alerts) despite harboring two semantic defects:
 \begin{enumerate}
-  \item \textbf{Treating path construction as a file write:} $Q_0$'s sink predicate (\texttt{FilePathSink}) mistakenly includes \texttt{Path.resolve} and \texttt{Path.resolveSibling} as dangerous file-writing sinks. In Java NIO, however, \texttt{Path.resolve(name)} only builds a path object in memory and never touches the file system; developers normally call \texttt{resolve} \emph{first} and then check the resulting path before writing to disk. Treating \texttt{Path.resolve} as a sink forces $Q_0$ to raise an alarm before any safety check can run.
-  \item \textbf{Same-method-only validation:} $Q_0$'s barrier predicate (\texttt{guardValidatesSink}) looks for a path-containment guard only within the \emph{same} method as the file write. When a developer extracts path validation into a separate helper method, this local-only check cannot trace the guard across the method call boundary.
+  \item \textbf{Misclassified sink:} $Q_0$'s sink predicate (\texttt{FilePathSink}) treats the path-construction methods \texttt{Path.resolve} and \texttt{Path.resolveSibling} as file-writing sinks. Because Java NIO code routinely calls \texttt{resolve} to construct an in-memory path \emph{before} validating it, $Q_0$ alerts before any safety check executes.
+  \item \textbf{Local-only barrier:} $Q_0$'s barrier predicate (\texttt{guardValidatesSink}) checks for path containment only within the \emph{same} method as the sink, missing validation delegated to helper methods.
 \end{enumerate}
 
-\paragraph{Real-World Impact on Patched Java NIO Code.}
-Although hidden on \texttt{one-java-agent}, both defects immediately surface when $Q_0$ is applied to another real-world Zip Slip project that uses Java NIO. Consider Amazon Deep Java Library's patched \texttt{ZipUtils.java} for \texttt{CVE-2025-0851} (\texttt{deepjavalibrary/djl}):
-\begin{quote}
-{\scriptsize\ttfamily
-\noindent // Patched ZipUtils.java in Amazon DJL (CVE-2025-0851)\\
-String entryName = entry.getName();\\
-validateArchiveEntry(entry.getName(), dest);\\
-Path file = dest.resolve(entryName).toAbsolutePath(); // Q0 FP\\
-...\\
-static void validateArchiveEntry(String name, Path dest) throws IOException \{\\
-\ \ Path expected = dest.resolve(name).toAbsolutePath().normalize(); // Q0 FP\\
-\ \ if (!expected.startsWith(dest.normalize())) throw new IOException(...);\\
-\}
-}
-\end{quote}
-This real patch combines the exact two Java NIO idioms that expose $Q_0$'s flaws: it resolves the target path with \texttt{Path.resolve} before validating it, and it delegates containment checking to a dedicated helper method (\texttt{validateArchiveEntry}). When $Q_0$ scans this patched \texttt{ZipUtils.java}, its flawed sink immediately reports false positives on both \texttt{dest.resolve(entryName)} in \texttt{unzip} and \texttt{destination.resolve(name)} \emph{inside \texttt{validateArchiveEntry} itself}---flagging path construction before the \texttt{startsWith} check even executes---while its local-only guard cannot reason across the helper call.
+\paragraph{Real-World Impact.}
+Both hidden defects immediately cause false positives on unseen Java NIO code, such as Amazon Deep Java Library's patched \texttt{ZipUtils.java} (\texttt{CVE-2025-0851}):
+\begin{tcolorbox}[
+  colback=codebg,
+  colframe=codeborder,
+  colbacktitle=codehead,
+  coltitle=black!85,
+  fonttitle=\sffamily\footnotesize\bfseries,
+  title={Patched \texttt{ZipUtils.java} --- Amazon DJL (\texttt{CVE-2025-0851})},
+  boxrule=0.5pt,
+  arc=2.5pt,
+  boxsep=0pt,
+  left=0pt, right=0pt, top=4pt, bottom=4pt,
+  toptitle=2.5pt, bottomtitle=2.5pt, lefttitle=7pt,
+  before skip=6pt, after skip=6pt
+]
+\ttfamily\footnotesize
+\setlength{\fboxsep}{0pt}%
+\offinterlineskip
+\codeLine{String entryName = entry.getName();}
+\codeLine{validateArchiveEntry(entry.getName(), dest);}
+\fpLine{Path file = dest.resolve(entryName).toAbsolutePath();}
+\codeLine{\cm{...}}
+\codeLine{\kw{static} \kw{void} validateArchiveEntry(String name, Path dest) \kw{throws} IOException \{}
+\fpLine{\hspace{1.1em}Path expected = dest.resolve(name).toAbsolutePath().normalize();}
+\codeLine{\hspace{1.1em}\kw{if} (!expected.startsWith(dest.normalize())) \kw{throw} \kw{new} IOException(\cm{...});}
+\codeLine{\}}
+\end{tcolorbox}
+This patch both calls \texttt{Path.resolve} before validation and delegates the \texttt{startsWith} check to \texttt{validateArchiveEntry}. Scanning this fixed file, $Q_0$ falsely flags both \texttt{dest.resolve(entryName)} and \texttt{dest.resolve(name)} inside the validator itself, while its local-only guard cannot reason across the helper call.
 
-\paragraph{Variant-Guided Exposure and Refinement ($Q_0 \to Q^*$).}
-Rather than stopping once $Q_0$ passes single-commit validation, \systemname{} probes the rule's generalization boundaries by synthesizing a small suite of self-contained, neutrally named Java variants directly from the CVE---without seeing any external project. These variants independently perturb the vulnerability's core semantic components: alternative archive-entry sources (e.g., \texttt{JarEntry} alongside a safe constant-filename control), more complex data propagation (routing the entry name through wrapper objects, helper methods, and collections), and alternative safety barriers.
+\paragraph{Variant-Guided Refinement ($Q_0 \to Q^*$).}
+Instead of stopping after single-commit validation, \systemname{} synthesizes five self-contained Java variants directly from \texttt{CVE-2022-25842}---without seeing any external repository---to probe alternative sources, trusted inputs, multi-hop propagation, and safety barriers (Figure~\ref{fig:motivating-example}(b)). $Q_0$ passes the source, trusted-input, and propagation variants, but fails with a false positive on the safe Java NIO barrier variant: because the original patch deleted \texttt{IOUtils.unzip}, \systemname{} builds a safe extraction that resolves and validates the path inside a throwing helper (\texttt{resolveWithin}), naturally reproducing DJL's coding pattern and triggering $Q_0$'s false alarm on \texttt{b.resolve(n)}.
 
-Evaluating $Q_0$ on this suite immediately reveals what single-commit validation missed (Figure~\ref{fig:motivating-example}(b)). $Q_0$ passes the alternative-source, constant-control, and multi-hop propagation variants, confirming that its taint-tracking core generalizes across entry classes, helper methods, and containers. On the safe barrier variant, however, $Q_0$ \emph{fails with a false positive}: because the original patch deleted \texttt{IOUtils.unzip}, \systemname{} synthesizes a safe Java NIO extraction that resolves and validates the entry path inside a separate throwing helper (\texttt{resolveWithin})---naturally reproducing the same coding pattern seen in DJL's \texttt{CVE-2025-0851}. Mirroring its real-world failure, $Q_0$ flags \texttt{base.resolve(name)} inside \texttt{resolveWithin} before the \texttt{startsWith} check runs.
+Guided only by concise validation feedback---without exposing the variant's source code---the agent refines $Q_0$ into $Q^*$ (Figure~\ref{fig:motivating-example}(c)): it removes \texttt{resolve} and \texttt{resolveSibling} from \texttt{FilePathSink} (modeling them solely as path-propagation steps) and adds a cross-method barrier predicate (\texttt{validatingHelperCall}) for throwing validators. Re-verification confirms that $Q^*$ passes all five variants while staying clean on \texttt{one-java-agent} (\texttt{vul=1, fix=0}, zero unrelated alerts). Crucially, this repair transfers to unseen real code, eliminating both \texttt{Path.resolve} false positives on Amazon DJL's patched \texttt{ZipUtils.java}.
 
-Guided by concise, abstract failure feedback---without exposing the synthetic variant's source code---the synthesis agent diagnoses both root causes and refines $Q_0$ into $Q^*$ (Figure~\ref{fig:motivating-example}(c)): (1) it removes \texttt{resolve} and \texttt{resolveSibling} from \texttt{FilePathSink}, modeling them strictly as path-propagation steps rather than file-writing sinks; and (2) it adds a cross-method barrier predicate (\texttt{validatingHelperCall}) that recognizes helper methods enforcing a path check and throwing on invalid paths. After re-verification, $Q^*$ preserves clean behavior on \texttt{one-java-agent} (\texttt{vul=1, fix=0}, zero unrelated alerts) and passes every variant in the suite. Crucially, this semantic repair transfers to unseen real code: on Amazon DJL's patched \texttt{ZipUtils.java} (\texttt{CVE-2025-0851}), $Q^*$ eliminates the false positives on both \texttt{dest.resolve(entryName)} and \texttt{destination.resolve(name)} inside \texttt{validateArchiveEntry}.
-
-This example highlights two requirements for turning variant testing into a general rule-synthesis method: a principled taxonomy of single-variable variants that probes every semantic dimension without introducing noisy labels, and a controlled refinement loop that repairs underlying logic without overfitting to synthetic tests. We formalize these dimensions and variant strategies next, before detailing the \systemname{} framework.
+Turning this workflow into a general framework requires systematic variant strategies that pinpoint specific rule defects and a controlled refinement loop that avoids overfitting to synthetic tests. We formalize these strategies next, before presenting \systemname{}.

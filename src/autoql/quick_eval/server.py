@@ -29,9 +29,11 @@ def terminate(process):
 
 
 def cli_json(binary, args, deadline):
+    from autoql.thread_limits import with_codeql_jvm_args
     seconds_left(deadline)
+    cmd = with_codeql_jvm_args([binary, *args])
     try:
-        p = subprocess.Popen([binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
     except OSError as exc:
         raise QuickEvalError('server_error', str(exc)) from exc
@@ -68,9 +70,13 @@ class QueryServerClient:
         ram = cli_json(self.config.codeql_binary,
                        ['resolve', 'ram', f'--ram={self.config.ram_mb}', '--format=json'], deadline)
         self.log = self.log_path.open('ab')
+        from autoql.thread_limits import with_codeql_jvm_args
+        server_cmd = with_codeql_jvm_args([
+            self.config.codeql_binary, 'execute', 'query-server2',
+            f'--threads={self.config.threads}', *ram,
+        ])
         try:
-            self.process = subprocess.Popen([self.config.codeql_binary, 'execute', 'query-server2',
-                f'--threads={self.config.threads}', *ram], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.process = subprocess.Popen(server_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=self.log, start_new_session=True)
         except OSError as exc:
             self.stop(); raise QuickEvalError('server_error', str(exc)) from exc

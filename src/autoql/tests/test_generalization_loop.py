@@ -423,11 +423,11 @@ class GeneralizationStopPointTests(unittest.TestCase):
             limits = Limits()
             self.assertEqual(
                 (limits.max_compile_repairs, limits.max_semantic_repairs, limits.max_query_attempts, limits.max_query_model_calls),
-                (3, 3, 7, 70),
+                (3, 3, 7, 100),
             )
             self.assertEqual(
                 (limits.generalization_max_compile_repairs, limits.generalization_max_semantic_repairs, limits.generalization_max_query_attempts, limits.generalization_max_query_model_calls),
-                (3, 4, 7, 70),
+                (3, 4, 7, 100),
             )
             state = run_query(
                 task,

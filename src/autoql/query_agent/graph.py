@@ -12,7 +12,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messag
 from langgraph.graph import StateGraph, START, END
 
 from autoql.runtime import BudgetExceeded, remaining, write_json, write_text
+from autoql.thread_limits import is_transient_resource_error
 from autoql.timing import timed, timing_span
+from .lsp_client import CodeQLLspClient
 from .nodes import extract_needs_evidence, extract_query, validate_query_text
 from .prompt_renderer import render
 from .semantic_report import build_semantic_report
@@ -103,20 +105,35 @@ def _best_public_summary(best: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 @timed('query', 'stage')
-def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=None, variant_gate=None):
+def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=None, variant_gate=None, lsp_client=None):
     output = Path(task.output_dir)
     ast_context = EvidenceAstContext(task, spec, limits)
-    draft_context = QueryDraftContext(output)
+    owned_lsp = None
+    if (
+        lsp_client is None
+        and codeql is not None
+        and getattr(codeql, 'pack', None) is not None
+        and (Path(codeql.pack) / 'qlpack.yml').is_file()
+    ):
+        owned_lsp = CodeQLLspClient(codeql.pack, fallback_compiler=codeql)
+        lsp_client = owned_lsp
+    draft_context = QueryDraftContext(output, lsp_client=lsp_client)
     retrieval_tools = retrieval.tools() + ast_context.tools()
     draft_tools = draft_context.tools()
     tools = retrieval_tools + draft_tools
     by_name = {t.name: t for t in tools}
     retrieval_tool_names = {t.name for t in retrieval_tools}
     draft_tool_names = {t.name for t in draft_tools}
-    max_draft_tool_calls = max(12, limits.query_tool_calls_per_attempt)
-    max_attempt_model_calls = (
-        limits.query_model_calls_per_attempt + limits.query_parse_retries
+    # Single unified per-attempt model-call budget; close retrieval early enough
+    # (up to 5 reserved turns for default 14-call attempts, at least 2 for small budgets)
+    # so write_query -> check_query -> edit_query -> check_query -> SUBMIT fits inside Attempt 1.
+    max_attempt_model_calls = max(1, limits.query_model_calls_per_attempt)
+    draft_reserve_turns = (
+        max(2, min(5, max_attempt_model_calls // 2))
+        if max_attempt_model_calls >= 3
+        else 1
     )
+    retrieval_close_at = max(0, max_attempt_model_calls - draft_reserve_turns)
 
     def _is_gen_stage(state: dict[str, Any]) -> bool:
         return state.get('workflow_stage') == 'generalization'
@@ -236,15 +253,8 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             return _finish_with_best_or_exhausted(
                 state, stop_reason_if_best='model_calls_per_attempt_fallback')
 
-        retrieval_used = state.get('retrieval_tool_calls', state.get('tool_calls', 0))
-        draft_used = state.get('draft_tool_calls', 0)
         in_parse_retry = state.get('parse_retries', 0) > 0
-        can_draft = draft_used < max_draft_tool_calls
-        can_retrieve = (
-            not in_parse_retry
-            and state['calls'] < limits.query_model_calls_per_attempt - 1
-            and retrieval_used < limits.query_tool_calls_per_attempt
-        )
+        can_retrieve = (not in_parse_retry) and (state['calls'] < retrieval_close_at)
         has_draft_text = bool(draft_context.read_current().strip())
         write_only_tools = [
             t for t in draft_tools
@@ -253,36 +263,36 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
 
         messages = state['messages']
         if in_parse_retry:
-            available = write_only_tools if can_draft else []
+            available = write_only_tools
         elif can_retrieve:
-            available = retrieval_tools + (draft_tools if can_draft else [])
+            available = retrieval_tools + draft_tools
         else:
+            turns_left = max(1, max_attempt_model_calls - state['calls'])
             if draft_modified:
-                available = draft_tools if can_draft else []
-                if can_draft:
-                    messages = messages + [HumanMessage(
-                        content=(
-                            'Retrieval budget closed. Your query is already saved in draft.ql; '
-                            'finish any final edit via edit_query/write_query or reply SUBMIT now '
-                            'to compile and verify it.'
-                        ))]
-                else:
-                    messages = messages + [HumanMessage(
-                        content=(
-                            'Retrieval budget closed. Your query is already saved in draft.ql; '
-                            'reply SUBMIT now to compile and verify it.'
-                        ))]
-            elif can_draft:
-                available = write_only_tools
+                available = draft_tools
+                edit_hint = (
+                    'finish any final edit/check via edit_query/check_query'
+                    if lsp_client is not None
+                    else 'finish any final edit via edit_query/write_query'
+                )
                 messages = messages + [HumanMessage(
                     content=(
-                        'Retrieval budget closed. Call write_query/edit_query now '
-                        'or return one complete ```query fenced block.'
+                        f'Retrieval phase closed for this attempt ({turns_left} turn(s) remaining). '
+                        f'Your query is already saved in draft.ql; '
+                        f'{edit_hint} or reply SUBMIT now to compile and verify it.'
                     ))]
             else:
-                available = []
+                available = write_only_tools
+                write_hint = (
+                    'Call write_query/edit_query now (then verify 0 errors with check_query before replying SUBMIT)'
+                    if lsp_client is not None
+                    else 'Call write_query/edit_query now'
+                )
                 messages = messages + [HumanMessage(
-                    content='Retrieval budget closed. Return the complete query now.')]
+                    content=(
+                        f'Retrieval phase closed for this attempt ({turns_left} turn(s) remaining). '
+                        f'{write_hint} or return one complete ```query fenced block.'
+                    ))]
 
         # Reserve before invoking: a crash/restart must not replenish this attempt's calls.
         persist({**state, 'messages': messages, 'calls': state['calls'] + 1, 'route': 'model'})
@@ -303,40 +313,31 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             if name not in by_name:
                 text = 'Tool unavailable; call write_query/edit_query or submit the query.'
             elif name in retrieval_tool_names:
-                if retrieval_used >= limits.query_tool_calls_per_attempt:
-                    text = (
-                        'Retrieval tool budget exhausted; call write_query/edit_query '
-                        'or return the complete query.'
-                    )
-                else:
-                    retrieval_used += 1
-                    persist({
-                        **state,
-                        'retrieval_tool_calls': retrieval_used,
-                        'draft_tool_calls': draft_used,
-                        'tool_calls': retrieval_used + draft_used,
-                        'route': 'tools',
-                    })
-                    try:
-                        text = by_name[name].invoke(call['args'])
-                    except Exception as exc:
-                        text = 'Retrieval failed: ' + type(exc).__name__
+                retrieval_used += 1
+                persist({
+                    **state,
+                    'retrieval_tool_calls': retrieval_used,
+                    'draft_tool_calls': draft_used,
+                    'tool_calls': retrieval_used + draft_used,
+                    'route': 'tools',
+                })
+                try:
+                    text = by_name[name].invoke(call['args'])
+                except Exception as exc:
+                    text = 'Retrieval failed: ' + type(exc).__name__
             elif name in draft_tool_names:
-                if draft_used >= max_draft_tool_calls:
-                    text = 'Draft tool budget exhausted; reply SUBMIT or return the complete query.'
-                else:
-                    draft_used += 1
-                    persist({
-                        **state,
-                        'retrieval_tool_calls': retrieval_used,
-                        'draft_tool_calls': draft_used,
-                        'tool_calls': retrieval_used + draft_used,
-                        'route': 'tools',
-                    })
-                    try:
-                        text = by_name[name].invoke(call['args'])
-                    except Exception as exc:
-                        text = 'Draft edit failed: ' + type(exc).__name__
+                draft_used += 1
+                persist({
+                    **state,
+                    'retrieval_tool_calls': retrieval_used,
+                    'draft_tool_calls': draft_used,
+                    'tool_calls': retrieval_used + draft_used,
+                    'route': 'tools',
+                })
+                try:
+                    text = by_name[name].invoke(call['args'])
+                except Exception as exc:
+                    text = 'Draft edit failed: ' + type(exc).__name__
             else:
                 text = 'Tool unavailable; submit the query.'
             responses.append(ToolMessage(content=text, tool_call_id=call['id']))
@@ -482,6 +483,11 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
             for text in (result.get('stderr', ''), result.get('stdout', ''))
             if text.strip()
         ) or 'CodeQL compilation failed without diagnostic output.'
+        if is_transient_resource_error(feedback):
+            raise RuntimeError(
+                'CodeQL compilation failed due to OS resource exhaustion (EAGAIN / Cannot fork): '
+                + feedback[-2000:]
+            )
         if state.get('resume_from_q0_mode') and state.get('best_query') is None:
             return {
                 'final_status': 'needs_review',
@@ -950,3 +956,6 @@ def run_query(task, spec, llm, retrieval, codeql, evaluator, limits, initial=Non
                     })
                 return recovered
         raise
+    finally:
+        if owned_lsp is not None:
+            owned_lsp.close()

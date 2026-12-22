@@ -1,6 +1,11 @@
 """CLI entry point for running AutoQL in a selected pipeline mode."""
 from __future__ import annotations
 
+from autoql.thread_limits import configure_process_thread_limits
+
+# Apply CPU/thread limits before any heavy numerical/ML/Chroma library is imported.
+configure_process_thread_limits()
+
 import argparse
 from dataclasses import asdict, replace
 import hashlib

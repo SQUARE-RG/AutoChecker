@@ -1,3 +1,15 @@
+try:
+    from autoql.thread_limits import (
+        configure_process_thread_limits as _configure_thread_limits,
+        configure_torch_threads as _configure_torch_threads,
+    )
+except ImportError:
+    _configure_thread_limits = None
+    _configure_torch_threads = None
+
+if _configure_thread_limits is not None:
+    _configure_thread_limits()
+
 from sentence_transformers import SentenceTransformer
 import numpy as np
 import math
@@ -16,6 +28,8 @@ def _get_model(model_path: str, device: str = 'cpu') -> SentenceTransformer:
     if model_path not in _model_cache:
         with _model_lock:
             if model_path not in _model_cache:
+                if _configure_torch_threads is not None:
+                    _configure_torch_threads()
                 _model_cache[model_path] = SentenceTransformer(
                     model_path, device=device
                 )
@@ -29,6 +43,8 @@ _worker_batch_size = None
 def _init_worker(model_path: str, batch_size: int):
     """Initializer for worker processes: load model once per process."""
     global _worker_model, _worker_batch_size
+    if _configure_torch_threads is not None:
+        _configure_torch_threads()
     _worker_batch_size = batch_size
     _worker_model = SentenceTransformer(model_path, device='cpu')
 

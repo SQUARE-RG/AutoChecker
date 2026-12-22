@@ -1,0 +1,238 @@
+<mxfile host="65bd71144e">
+    <diagram name="ISSTA single-column" id="0">
+        <mxGraphModel dx="953" dy="636" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="600" pageHeight="525" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="2" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=10;fillColor=#F5F7FA;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="154" width="598" x="1" y="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="3" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=14;fontColor=#182331;fontStyle=1;" value="(a) Initial rule: single-commit validation hides semantic flaws" vertex="1">
+                    <mxGeometry height="16" width="587" x="10" y="6" as="geometry"/>
+                </mxCell>
+                <mxCell id="4" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="98" width="233" x="10" y="25" as="geometry"/>
+                </mxCell>
+                <mxCell id="5" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="98" width="340" x="250" y="25" as="geometry"/>
+                </mxCell>
+                <mxCell id="6" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="CVE-2022-25842 (one-java-agent)" vertex="1">
+                    <mxGeometry height="14" width="220" x="17" y="30" as="geometry"/>
+                </mxCell>
+                <mxCell id="7" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="// Buggy: IOUtils.unzip()" vertex="1">
+                    <mxGeometry height="13" width="222" x="17" y="46" as="geometry"/>
+                </mxCell>
+                <mxCell id="8" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="String name = entry.getName();" vertex="1">
+                    <mxGeometry height="13" width="222" x="17" y="58" as="geometry"/>
+                </mxCell>
+                <mxCell id="9" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="File dest = new File(dir, name);" vertex="1">
+                    <mxGeometry height="13" width="222" x="17" y="70" as="geometry"/>
+                </mxCell>
+                <mxCell id="10" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="new FileOutputStream(dest);" vertex="1">
+                    <mxGeometry height="13" width="222" x="17" y="82" as="geometry"/>
+                </mxCell>
+                <mxCell id="11" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="// Fix: unzip() deleted" vertex="1">
+                    <mxGeometry height="13" width="222" x="17" y="94" as="geometry"/>
+                </mxCell>
+                <mxCell id="12" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="Original repo: vul=1, fix=0  [PASS]" vertex="1">
+                    <mxGeometry height="14" width="223" x="17" y="108" as="geometry"/>
+                </mxCell>
+                <mxCell id="13" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="Initial CodeQL query Q0 (excerpts)" vertex="1">
+                    <mxGeometry height="14" width="340" x="257" y="30" as="geometry"/>
+                </mxCell>
+                <mxCell id="14" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=4;fillColor=#FCEDEF;strokeColor=none;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="26" width="326" x="257" y="46" as="geometry"/>
+                </mxCell>
+                <mxCell id="15" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#9B3037;fontStyle=0;" value="name = [&quot;write&quot;, &quot;newOutputStream&quot;," vertex="1">
+                    <mxGeometry height="13" width="318" x="261" y="47" as="geometry"/>
+                </mxCell>
+                <mxCell id="16" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#9B3037;fontStyle=0;" value="        &quot;resolve&quot;, &quot;resolveSibling&quot;]" vertex="1">
+                    <mxGeometry height="13" width="318" x="261" y="59" as="geometry"/>
+                </mxCell>
+                <mxCell id="17" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#9B3037;fontStyle=0;" value="Defect 1: path construction is not a file write." vertex="1">
+                    <mxGeometry height="14" width="322" x="261" y="73" as="geometry"/>
+                </mxCell>
+                <mxCell id="18" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=4;fillColor=#FCEDEF;strokeColor=none;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="14" width="326" x="257" y="87" as="geometry"/>
+                </mxCell>
+                <mxCell id="19" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#9B3037;fontStyle=0;" value="g.controls(sink.getBasicBlock(), b)" vertex="1">
+                    <mxGeometry height="13" width="320" x="261" y="87" as="geometry"/>
+                </mxCell>
+                <mxCell id="20" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#9B3037;fontStyle=0;" value="Defect 2: guard recognized only in the same method." vertex="1">
+                    <mxGeometry height="14" width="324" x="261" y="103" as="geometry"/>
+                </mxCell>
+                <mxCell id="21" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FCEDEF;strokeColor=#D7A4A9;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="22" width="580" x="10" y="127" as="geometry"/>
+                </mxCell>
+                <mxCell id="22" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#9B3037;fontStyle=1;" value="Patched Amazon DJL (CVE-2025-0851): false positives at Path.resolve." vertex="1">
+                    <mxGeometry height="14" width="566" x="17" y="132" as="geometry"/>
+                </mxCell>
+                <mxCell id="23" parent="1" style="shape=singleArrow;direction=south;fillColor=#526173;strokeColor=none;" value="" vertex="1">
+                    <mxGeometry height="8" width="8" x="296" y="157" as="geometry"/>
+                </mxCell>
+                <mxCell id="24" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=10;fillColor=#F5F7FA;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="193" width="598" x="1" y="167" as="geometry"/>
+                </mxCell>
+                <mxCell id="25" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=14;fontColor=#182331;fontStyle=1;" value="(b) AutoQL: variant-guided generalization" vertex="1">
+                    <mxGeometry height="16" width="587" x="10" y="172" as="geometry"/>
+                </mxCell>
+                <mxCell id="26" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="160" width="307" x="10" y="191" as="geometry"/>
+                </mxCell>
+                <mxCell id="27" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="160" width="266" x="324" y="191" as="geometry"/>
+                </mxCell>
+                <mxCell id="28" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="1  Synthetic variants" vertex="1">
+                    <mxGeometry height="14" width="580" x="17" y="196" as="geometry"/>
+                </mxCell>
+                <mxCell id="29" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Alternative source (JarEntry)" vertex="1">
+                    <mxGeometry height="14" width="218" x="17" y="214" as="geometry"/>
+                </mxCell>
+                <mxCell id="30" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="PASS" vertex="1">
+                    <mxGeometry height="14" width="70" x="243" y="214" as="geometry"/>
+                </mxCell>
+                <mxCell id="31" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Safe constant source" vertex="1">
+                    <mxGeometry height="14" width="218" x="17" y="229" as="geometry"/>
+                </mxCell>
+                <mxCell id="32" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="PASS" vertex="1">
+                    <mxGeometry height="14" width="70" x="243" y="229" as="geometry"/>
+                </mxCell>
+                <mxCell id="33" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Cross-method wrapper" vertex="1">
+                    <mxGeometry height="14" width="218" x="17" y="244" as="geometry"/>
+                </mxCell>
+                <mxCell id="34" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="PASS" vertex="1">
+                    <mxGeometry height="14" width="70" x="243" y="244" as="geometry"/>
+                </mxCell>
+                <mxCell id="35" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Collection / builder" vertex="1">
+                    <mxGeometry height="14" width="218" x="17" y="259" as="geometry"/>
+                </mxCell>
+                <mxCell id="36" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="PASS" vertex="1">
+                    <mxGeometry height="14" width="70" x="243" y="259" as="geometry"/>
+                </mxCell>
+                <mxCell id="37" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Safe NIO guard helper" vertex="1">
+                    <mxGeometry height="14" width="218" x="17" y="274" as="geometry"/>
+                </mxCell>
+                <mxCell id="38" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#9B3037;fontStyle=1;" value="FAIL (FP)" vertex="1">
+                    <mxGeometry height="14" width="70" x="243" y="274" as="geometry"/>
+                </mxCell>
+                <mxCell id="39" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#EAF2FA;strokeColor=#ABC1D9;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="53" width="293" x="17" y="292" as="geometry"/>
+                </mxCell>
+                <mxCell id="40" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#285C91;fontStyle=1;" value="3  Abstract feedback (no code)" vertex="1">
+                    <mxGeometry height="14" width="574" x="23" y="296" as="geometry"/>
+                </mxCell>
+                <mxCell id="41" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#285C91;fontStyle=0;" value="Safe extraction uses a cross-method throwing" vertex="1">
+                    <mxGeometry height="14" width="283" x="23" y="310" as="geometry"/>
+                </mxCell>
+                <mxCell id="42" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#285C91;fontStyle=0;" value="guard. Generalize sink and barrier logic." vertex="1">
+                    <mxGeometry height="14" width="283" x="23" y="324" as="geometry"/>
+                </mxCell>
+                <mxCell id="43" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="2  Failing safe variant (hidden from agent)" vertex="1">
+                    <mxGeometry height="14" width="253" x="331" y="196" as="geometry"/>
+                </mxCell>
+                <mxCell id="44" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=4;fillColor=#F7F9FB;strokeColor=#D2DAE3;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="105" width="252" x="331" y="213" as="geometry"/>
+                </mxCell>
+                <mxCell id="45" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="dest = resolveWithin(base," vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="217" as="geometry"/>
+                </mxCell>
+                <mxCell id="46" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="                     e.getName());" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="229" as="geometry"/>
+                </mxCell>
+                <mxCell id="47" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="copyBytes(archive, e, dest); // Safe" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="241" as="geometry"/>
+                </mxCell>
+                <mxCell id="48" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="// resolveWithin(b, n):" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="253" as="geometry"/>
+                </mxCell>
+                <mxCell id="49" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=2;fillColor=#FCEDEF;strokeColor=none;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="13" width="246" x="334" y="265" as="geometry"/>
+                </mxCell>
+                <mxCell id="50" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#9B3037;fontStyle=0;" value="Path p = b.resolve(n).normalize();" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="265" as="geometry"/>
+                </mxCell>
+                <mxCell id="51" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="if (!p.startsWith(b))" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="277" as="geometry"/>
+                </mxCell>
+                <mxCell id="52" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="  throw new IOException();" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="289" as="geometry"/>
+                </mxCell>
+                <mxCell id="53" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#182331;fontStyle=0;" value="return p.toFile();" vertex="1">
+                    <mxGeometry height="13" width="244" x="336" y="301" as="geometry"/>
+                </mxCell>
+                <mxCell id="54" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="Refine Q0 to Q*; re-verify original repo" vertex="1">
+                    <mxGeometry height="14" width="253" x="331" y="323" as="geometry"/>
+                </mxCell>
+                <mxCell id="55" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="vul=1, fix=0  [PASS]" vertex="1">
+                    <mxGeometry height="14" width="266" x="331" y="337" as="geometry"/>
+                </mxCell>
+                <mxCell id="56" parent="1" style="shape=singleArrow;direction=south;fillColor=#526173;strokeColor=none;" value="" vertex="1">
+                    <mxGeometry height="8" width="8" x="296" y="362" as="geometry"/>
+                </mxCell>
+                <mxCell id="57" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=10;fillColor=#F5F7FA;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="152" width="598" x="1" y="372" as="geometry"/>
+                </mxCell>
+                <mxCell id="58" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=14;fontColor=#182331;fontStyle=1;" value="(c) Refined rule: corrected semantics and generalization payoff" vertex="1">
+                    <mxGeometry height="16" width="587" x="10" y="377" as="geometry"/>
+                </mxCell>
+                <mxCell id="59" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#B8C4D0;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="119" width="343" x="10" y="396" as="geometry"/>
+                </mxCell>
+                <mxCell id="60" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#ECF7F1;strokeColor=#A9CDBD;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="119" width="230" x="360" y="396" as="geometry"/>
+                </mxCell>
+                <mxCell id="61" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="Refined CodeQL query Q* (excerpts)" vertex="1">
+                    <mxGeometry height="14" width="580" x="17" y="401" as="geometry"/>
+                </mxCell>
+                <mxCell id="62" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=2;fillColor=#E4F3EB;strokeColor=none;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="14" width="329" x="17" y="417" as="geometry"/>
+                </mxCell>
+                <mxCell id="63" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#16684E;fontStyle=0;" value="name = [&quot;write&quot;, &quot;newOutputStream&quot;, ...]" vertex="1">
+                    <mxGeometry height="13" width="322" x="21" y="417" as="geometry"/>
+                </mxCell>
+                <mxCell id="64" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=0;" value="Fix 1: retain resolve as a path step, not a sink." vertex="1">
+                    <mxGeometry height="14" width="325" x="21" y="433" as="geometry"/>
+                </mxCell>
+                <mxCell id="65" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=2;fillColor=#E4F3EB;strokeColor=none;strokeWidth=0.9;" value="" vertex="1">
+                    <mxGeometry height="39" width="329" x="17" y="449" as="geometry"/>
+                </mxCell>
+                <mxCell id="66" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#16684E;fontStyle=0;" value="g.controls(throwStmt.getBasicBlock()," vertex="1">
+                    <mxGeometry height="13" width="325" x="21" y="449" as="geometry"/>
+                </mxCell>
+                <mxCell id="67" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#16684E;fontStyle=0;" value="           b.booleanNot())" vertex="1">
+                    <mxGeometry height="13" width="325" x="21" y="461" as="geometry"/>
+                </mxCell>
+                <mxCell id="68" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Mono;fontSize=11;fontColor=#16684E;fontStyle=0;" value="isBarrier(s) { ... or validatingHelperCall(s) }" vertex="1">
+                    <mxGeometry height="13" width="325" x="21" y="473" as="geometry"/>
+                </mxCell>
+                <mxCell id="69" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=0;" value="Fix 2: recognize cross-method throwing validators." vertex="1">
+                    <mxGeometry height="14" width="325" x="21" y="492" as="geometry"/>
+                </mxCell>
+                <mxCell id="70" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#16684E;fontStyle=1;" value="Generalization payoff" vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="400" as="geometry"/>
+                </mxCell>
+                <mxCell id="71" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="Original repo: vul=1, fix=0" vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="414" as="geometry"/>
+                </mxCell>
+                <mxCell id="72" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="No unrelated alerts." vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="427" as="geometry"/>
+                </mxCell>
+                <mxCell id="73" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="Synthetic suite: 5/5 pass" vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="441" as="geometry"/>
+                </mxCell>
+                <mxCell id="74" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="Safe NIO false positive eliminated." vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="454" as="geometry"/>
+                </mxCell>
+                <mxCell id="75" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=1;" value="Patched Amazon DJL" vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="468" as="geometry"/>
+                </mxCell>
+                <mxCell id="76" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="No Path.resolve FPs in" vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="481" as="geometry"/>
+                </mxCell>
+                <mxCell id="77" parent="1" style="text;html=0;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontFamily=Liberation Sans;fontSize=12;fontColor=#182331;fontStyle=0;" value="ZipUtils and validateArchiveEntry." vertex="1">
+                    <mxGeometry height="13" width="214" x="368" y="494" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

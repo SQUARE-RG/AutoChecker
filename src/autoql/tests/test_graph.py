@@ -336,16 +336,15 @@ class GraphTests(unittest.TestCase):
                     return {'runs': []}, {'returncode': 0}
 
             limits = Limits(
-                query_model_calls_per_attempt=2,
-                query_tool_calls_per_attempt=1,
+                query_model_calls_per_attempt=3,
                 query_parse_retries=1,
             )
             llm = FakeLLM([
-                # Call 1: consumes the 1 retrieval tool call
+                # Call 1 (calls=0 < retrieval_close_at=1): retrieval tool call
                 AIMessage(content='', tool_calls=[{'id': 'r1', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}}]),
-                # Call 2 (retrieval closed): emits malformed response
+                # Call 2 (calls=1, retrieval closed): emits malformed response
                 AIMessage(content='oops no fenced block'),
-                # Call 3 (independent parse retry): succeeds!
+                # Call 3 (calls=2, final call in unified 3-call attempt budget): recovers cleanly!
                 AIMessage(content=QUERY),
             ])
             result = run_query(
@@ -475,8 +474,7 @@ class GraphTests(unittest.TestCase):
                     return {'runs': []}, {'returncode': 0}
 
             limits = Limits(
-                query_model_calls_per_attempt=2,
-                query_tool_calls_per_attempt=1,
+                query_model_calls_per_attempt=3,
                 query_parse_retries=1,
             )
             compiler = CountingCompiler()
@@ -525,8 +523,7 @@ class GraphTests(unittest.TestCase):
                     return {'runs': []}, {'returncode': 0}
 
             limits = Limits(
-                query_model_calls_per_attempt=1,
-                query_tool_calls_per_attempt=1,
+                query_model_calls_per_attempt=2,
                 query_parse_retries=1,
             )
             compiler = CountingCompiler()
@@ -549,6 +546,122 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(compiler.compile_calls, 2)
             self.assertEqual(result['compile_repairs'], 1)
             self.assertIn('m.fromSource()', (root / 'final.ql').read_text(encoding='utf-8'))
+
+    def test_unified_per_attempt_budget_allows_unrestricted_batched_tools_until_final_two_turns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            ql = QUERY.strip().removeprefix('query_code:').strip().removeprefix('```query').removesuffix('```').strip()
+
+            class Compiler:
+                pack = root / 'ql'
+                def compile(self, *args):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            # Even with query_tool_calls_per_attempt=1 (legacy field), batched tool calls are
+            # NOT rejected; only the unified query_model_calls_per_attempt=4 counts.
+            limits = Limits(query_model_calls_per_attempt=4, query_tool_calls_per_attempt=1)
+            llm = FakeLLM([
+                # Call 1 (calls=0 < retrieval_close_at=2): 3 batched retrieval calls all execute!
+                AIMessage(content='', tool_calls=[
+                    {'id': 'r1', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}},
+                    {'id': 'r2', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}},
+                    {'id': 'r3', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}},
+                ]),
+                # Call 2 (calls=1 < retrieval_close_at=2): retrieval STILL available
+                AIMessage(content='', tool_calls=[
+                    {'id': 'w1', 'name': 'write_query', 'args': {'query_code': ql}},
+                ]),
+                # Call 3 (calls=2 >= retrieval_close_at=2): retrieval closed, draft tools still open
+                AIMessage(content='SUBMIT'),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, limits), Compiler(),
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits)
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertIn('search_docs', llm.seen_tools[0])
+            self.assertIn('search_docs', llm.seen_tools[1])
+            self.assertNotIn('search_docs', llm.seen_tools[2])
+            self.assertIn('edit_query', llm.seen_tools[2])
+            self.assertEqual(result['retrieval_tool_calls'], 3)
+
+    def test_default_attempt_reserves_five_turns_for_write_check_fix_recheck_submit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            bad_ql = QUERY.strip().removeprefix('query_code:').strip().removeprefix('```query').removesuffix('```').strip().replace(
+                'm.fromSource()', 'badPred()')
+
+            class CountingCompiler:
+                pack = root / 'ql'
+                compile_calls = 0
+
+                def compile(self, query_path, attempt):
+                    self.compile_calls += 1
+                    text = Path(query_path).read_text(encoding='utf-8')
+                    if 'badPred()' in text:
+                        return {'returncode': 2, 'stderr': 'ERROR: badPred unresolved', 'stdout': ''}
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            class StubLsp:
+                checks = 0
+
+                def check(self, draft_path, code):
+                    self.checks += 1
+                    if 'badPred()' in code:
+                        return {
+                            'ok': False, 'backend': 'lsp', 'elapsed_ms': 200,
+                            'errors': [{'line': 7, 'col': 23, 'message': 'badPred() cannot be resolved'}],
+                            'warnings': [],
+                        }
+                    return {'ok': True, 'backend': 'lsp', 'elapsed_ms': 150, 'errors': [], 'warnings': []}
+
+            limits = Limits()  # default query_model_calls_per_attempt=14 -> retrieval_close_at=9
+            compiler = CountingCompiler()
+            lsp = StubLsp()
+            # 9 retrieval calls (turns 1..9), then retrieval closes leaving 5 turns (turns 10..14):
+            # turn 10 write_query -> turn 11 check_query -> turn 12 edit_query -> turn 13 check_query -> turn 14 SUBMIT
+            responses = [
+                AIMessage(content='', tool_calls=[{'id': f'r{i}', 'name': 'get_evidence_ast', 'args': {'evidence_ids': ['E1']}}])
+                for i in range(9)
+            ] + [
+                AIMessage(content='', tool_calls=[{'id': 'w1', 'name': 'write_query', 'args': {'query_code': bad_ql}}]),
+                AIMessage(content='', tool_calls=[{'id': 'c1', 'name': 'check_query', 'args': {}}]),
+                AIMessage(content='', tool_calls=[{'id': 'e1', 'name': 'edit_query', 'args': {'old_string': 'badPred()', 'new_string': 'm.fromSource()'}}]),
+                AIMessage(content='', tool_calls=[{'id': 'c2', 'name': 'check_query', 'args': {}}]),
+                AIMessage(content='SUBMIT'),
+            ]
+            llm = FakeLLM(responses)
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, RetrievalContext(root, limits), compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits, lsp_client=lsp)
+            self.assertEqual(result['final_status'], 'query_verified')
+            self.assertEqual(result['candidate_count'], 1)
+            self.assertEqual(result['compile_repairs'], 0)
+            self.assertEqual(compiler.compile_calls, 1)
+            self.assertEqual(lsp.checks, 2)
+            # Turns 1..9 (index 0..8) had retrieval; Turn 10 (index 9) closed retrieval with 5 turns remaining
+            self.assertIn('search_docs', llm.seen_tools[8])
+            self.assertNotIn('search_docs', llm.seen_tools[9])
+            self.assertIn('5 turn(s) remaining', llm.seen[9][-1].content)
+            self.assertIn('4 turn(s) remaining', llm.seen[10][-1].content)
 
 
 if __name__ == '__main__':

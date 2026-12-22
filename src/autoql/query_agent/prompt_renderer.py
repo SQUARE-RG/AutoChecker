@@ -39,7 +39,7 @@ Generalize from the evidence rather than matching incidental syntax. Do not hard
 
 Use fixed evidence to understand how vulnerable and safe behavior differ, but do not require fixed-only code as a positive condition of the vulnerable query.
 
-Use the available tools when AST structure or CodeQL API usage is uncertain.
+Use the available tools when AST structure or CodeQL API usage is uncertain. Keep documentation retrieval focused (typically 2-5 turns of `get_evidence_ast` / `search_docs` to confirm the core AST and APIs, avoiding repeated queries on the same topic), then write your initial draft via `write_query` and use `check_query()` to catch and fix API/type errors rapidly.
 
 """ + GENERALIZATION_REQUIREMENTS_BLOCK + """
 # Tools Usage
@@ -72,12 +72,14 @@ write_query({"query_code": "/** ... */\nimport java\n..."})
 
 - read_query / edit_query: Inspect numbered lines of `draft.ql` or apply a targeted search-and-replace edit if you want to refine `draft.ql` before submission.
 
+- check_query: Run fast CodeQL LSP syntax and type diagnostics on `draft.ql` (no arguments). After calling `write_query` or a batch of `edit_query` edits, call `check_query` when available; if any errors are reported, fix them with `edit_query` and re-run `check_query` until 0 errors before replying `SUBMIT`.
+
 # Notes:
 - For Java CodeQL, Java method invocations are represented by MethodCall.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Prefer saving the validated query with `write_query` and then replying simply:
+Prefer saving the query with `write_query`, verifying 0 syntax/type errors with `check_query` (when available), and then replying simply:
 `SUBMIT`
 
 Alternatively, if you do not use `write_query`, return exactly one complete fenced block:
@@ -108,7 +110,7 @@ For each error:
 2. determine whether the problem is syntax, typing, imports, predicates, or API usage;
 3. apply a targeted fix using `edit_query(old_string, new_string)` (avoid rewriting hundreds of untouched lines unless a full rewrite via `write_query` is genuinely required).
 Use `get_evidence_ast` only when the relevant AST structure is unclear, and `search_docs` / `get_doc_detail` when CodeQL API usage needs verification.
-After all reported diagnostics are addressed in `draft.ql`, stop calling tools and reply `SUBMIT`.
+After addressing the reported diagnostics in `draft.ql`, call `check_query()` (when available) to confirm 0 errors, then stop calling tools and reply `SUBMIT`.
 
 # Tools Usage
 -  get_evidence_ast: get the Java CodeQL AST for one or more evidence ranges to understand the actual AST classes and parent/child relationships.
@@ -135,15 +137,16 @@ get_doc_detail({"queries": [
 ]})
 
 - read_query: Read numbered lines from `draft.ql` around a compiler error line (e.g., `read_query({"start_line": 250, "end_line": 290})`).
-- edit_query: Apply a targeted search-and-replace edit to `draft.ql` (e.g., `edit_query({"old_string": "...", "new_string": "..."})`). Do not include line-number prefixes in `old_string`.
+- edit_query: Apply a targeted search-and-replace edit to `draft.ql` (e.g., `edit_query({"old_string": "...", "new_string": "..."})`). Do not include line-number prefixes in `old_string`. When fixing multiple independent locations, batch multiple `edit_query` calls in the same turn instead of one edit per turn.
 - write_query: Replace the entire contents of `draft.ql` only when a broad structural rewrite is needed.
+- check_query: Run fast CodeQL LSP syntax and type diagnostics on `draft.ql` (no arguments). Call it after your edits to verify 0 errors before replying `SUBMIT`; if errors remain, keep fixing with `edit_query`.
 
 # Note
 Do not hard-code project-specific file names, outer business class/method/variable names, locations, commit IDs, or CVE IDs, and preserve interprocedural/generalizable semantics while repairing compilation errors.
 For Java CodeQL, method invocations are represented by MethodCall; MethodAccess is not a valid Java CodeQL type.
 
 # OUTPUT FORMAT
-Preferred: apply your fix to `draft.ql` via `edit_query` (or `write_query`), then stop calling tools and reply:
+Preferred: apply your fix to `draft.ql` via `edit_query` (or `write_query`), verify 0 errors with `check_query` (when available), then stop calling tools and reply:
 `SUBMIT`
 
 Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:
@@ -192,7 +195,7 @@ Based on the semantic problems identified in Step 2, construct a new complete qu
 
 Repair or replace the affected AST, API, type, value, control-flow, data-flow, taint, argument, receiver, annotation, or other relationships as needed. Preserve logic that already matches the intended semantics.
 
-Use the available tools when AST structure or CodeQL API usage is uncertain.
+Use the available tools when AST structure or CodeQL API usage is uncertain. Keep documentation retrieval focused (typically 2-4 turns of `get_evidence_ast` / `search_docs`, avoiding repeated queries on the same topic), then update `draft.ql` via `edit_query` / `write_query` and use `check_query()` to catch and fix API/type errors rapidly.
 
 Do not hard-code file paths, source locations, commit/CVE IDs, or project-specific names merely to obtain a target hit.
 Return a complete query using valid Java CodeQL syntax and APIs.
@@ -223,14 +226,14 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
-- read_query / edit_query / write_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` for targeted predicate/source/sink/barrier fixes (or `write_query` for full structural rewrites), then stop calling tools and reply `SUBMIT`.
+- read_query / edit_query / write_query / check_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` (batching independent edits in one turn) for targeted predicate/source/sink/barrier fixes or `write_query` for full structural rewrites, then call `check_query` (when available) to confirm 0 syntax/type errors before replying `SUBMIT`.
 
 # Notes:
 - For Java CodeQL, Java method invocations are represented by `MethodCall`.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Preferred: update `draft.ql` via `edit_query` or `write_query`, then stop calling tools and reply:
+Preferred: update `draft.ql` via `edit_query` or `write_query`, verify 0 syntax/type errors with `check_query` (when available), then stop calling tools and reply:
 `SUBMIT`
 
 Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:
@@ -272,7 +275,7 @@ Based on the semantic problems identified in Step 2, construct a new complete qu
 
 Repair or replace the affected AST, API, type, value, control-flow, data-flow, taint, argument, receiver, annotation, or other relationships as needed. Preserve logic that already matches the intended semantics.
 
-Use the available tools when AST structure or CodeQL API usage is uncertain.
+Use the available tools when AST structure or CodeQL API usage is uncertain. Keep documentation retrieval focused (typically 2-4 turns of `get_evidence_ast` / `search_docs`, avoiding repeated queries on the same topic), then update `draft.ql` via `edit_query` / `write_query` and use `check_query()` to catch and fix API/type errors rapidly.
 
 Do not hard-code file paths, source locations, commit/CVE IDs, or project-specific names merely to obtain a target hit.
 Return a complete query using valid Java CodeQL syntax and APIs.
@@ -303,14 +306,14 @@ get_doc_detail({"queries": [
   "localFlowStep"
 ]})
 
-- read_query / edit_query / write_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` for targeted predicate/source/sink/barrier fixes (or `write_query` for full structural rewrites), then stop calling tools and reply `SUBMIT`.
+- read_query / edit_query / write_query / check_query: The current baseline query is pre-loaded in `draft.ql`. Prefer `edit_query` (batching independent edits in one turn) for targeted predicate/source/sink/barrier fixes or `write_query` for full structural rewrites, then call `check_query` (when available) to confirm 0 syntax/type errors before replying `SUBMIT`.
 
 # Notes:
 - For Java CodeQL, Java method invocations are represented by `MethodCall`.
 - For @kind problem, ensure the select clause follows the required result pattern, normally an entity followed by its message string.
 
 # OUTPUT FORMAT
-Preferred: update `draft.ql` via `edit_query` or `write_query`, then stop calling tools and reply:
+Preferred: update `draft.ql` via `edit_query` or `write_query`, verify 0 syntax/type errors with `check_query` (when available), then stop calling tools and reply:
 `SUBMIT`
 
 Fallback (only if you did not modify `draft.ql` via tools): return one complete fenced block:

@@ -201,16 +201,35 @@ def select_database(manifest: dict, evidence: dict) -> tuple[Path, str, str]:
 
 
 def _run(args: list[str], timeout: int) -> str:
-    try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError as exc:
-        raise RuntimeError(f'Executable not found: {args[0]}') from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f'Command timed out after {timeout}s: {args[0]}') from exc
-    if result.returncode:
+    import time
+    from autoql.thread_limits import (
+        TRANSIENT_RESOURCE_RETRY_DELAYS,
+        is_transient_resource_error,
+        with_codeql_jvm_args,
+    )
+    effective_args = with_codeql_jvm_args(args)
+    delays = TRANSIENT_RESOURCE_RETRY_DELAYS
+    for attempt in range(len(delays) + 1):
+        try:
+            result = subprocess.run(effective_args, capture_output=True, text=True, timeout=timeout)
+        except FileNotFoundError as exc:
+            raise RuntimeError(f'Executable not found: {args[0]}') from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f'Command timed out after {timeout}s: {args[0]}') from exc
+        except BlockingIOError:
+            if attempt < len(delays):
+                time.sleep(delays[attempt])
+                continue
+            raise
+        if not result.returncode:
+            return result.stdout
+        combined = (result.stderr or '') + '\n' + (result.stdout or '')
+        if attempt < len(delays) and is_transient_resource_error(combined):
+            time.sleep(delays[attempt])
+            continue
         detail = (result.stderr or result.stdout)[-8000:]
         raise RuntimeError(f'Command failed ({result.returncode}): {" ".join(args[:3])}\n{detail}')
-    return result.stdout
+    raise RuntimeError(f'Command failed unexpectedly: {" ".join(args[:3])}')
 
 
 def _write_csv(path: Path, value: object) -> None:

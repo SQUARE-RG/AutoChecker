@@ -81,8 +81,9 @@ def _compile_side(
         shutil.rmtree(classes_dir)
     classes_dir.mkdir(parents=True, exist_ok=True)
     _write_javac_argfile(argfile, classpath, classes_dir, java_files)
+    from autoql.thread_limits import with_javac_jvm_args
     proc = subprocess.run(
-        [javac_path, f'@{argfile}'],
+        with_javac_jvm_args([javac_path, f'@{argfile}']),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -114,9 +115,12 @@ def _create_seed_db(
     if db_dir.exists():
         shutil.rmtree(db_dir)
     db_dir.parent.mkdir(parents=True, exist_ok=True)
-    compile_cmd = f'{shlex.quote(javac_path)} {shlex.quote("@" + str(argfile))}'
+    from autoql.thread_limits import codeql_jvm_processor_count, with_codeql_jvm_args
+    jvm_cpus = codeql_jvm_processor_count()
+    javac_jvm_flag = f'-J-XX:ActiveProcessorCount={jvm_cpus} ' if jvm_cpus > 0 else ''
+    compile_cmd = f'{shlex.quote(javac_path)} {javac_jvm_flag}{shlex.quote("@" + str(argfile))}'
     proc = subprocess.run(
-        [
+        with_codeql_jvm_args([
             'codeql', 'database', 'create', str(db_dir),
             '--language=java',
             '--overwrite',
@@ -124,7 +128,7 @@ def _create_seed_db(
             f'--command={compile_cmd}',
             '--threads=2',
             '--ram=2048',
-        ],
+        ]),
         capture_output=True,
         text=True,
         timeout=timeout,

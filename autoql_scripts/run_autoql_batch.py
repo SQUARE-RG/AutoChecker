@@ -113,6 +113,10 @@ def run_one(args, cve: str, output: Path, log_path: Path) -> dict:
     environment['PYTHONPATH'] = (
         source_path + os.pathsep + environment['PYTHONPATH']
         if environment.get('PYTHONPATH') else source_path)
+    if source_path not in sys.path:
+        sys.path.insert(0, source_path)
+    from autoql.thread_limits import configure_process_thread_limits
+    configure_process_thread_limits(environment)
     started_at = utc_now()
     start = time.monotonic()
     process = None

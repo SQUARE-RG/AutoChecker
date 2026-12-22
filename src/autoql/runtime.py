@@ -19,20 +19,23 @@ class Limits:
     analysis_max_tool_calls: int = 60
     spec_repair_limit: int = 2
     evidence_refresh_limit: int = 3
-    query_model_calls_per_attempt: int = 12
+    # Unified per-attempt model-call budget (covers retrieval, draft edits, and retries).
+    query_model_calls_per_attempt: int = 14
+    # Retained for backward-compatible Limits JSON; tool calls are no longer separately capped.
     query_tool_calls_per_attempt: int = 10
     search_queries_per_call: int = 4
     retrieval_top_k: int = 2
     document_max_chars: int = 5120
+    # Caps consecutive malformed/DSML replies within query_model_calls_per_attempt.
     query_parse_retries: int = 2
     max_compile_repairs: int = 3
     max_semantic_repairs: int = 3
     max_query_attempts: int = 7
-    max_query_model_calls: int = 70
+    max_query_model_calls: int = 100
     generalization_max_compile_repairs: int = 3
     generalization_max_semantic_repairs: int = 4
     generalization_max_query_attempts: int = 7
-    generalization_max_query_model_calls: int = 70
+    generalization_max_query_model_calls: int = 100
     early_stop_stagnant_rounds: int = 2
     seed_max_model_calls: int = 25
     seed_max_tool_calls: int = 60
@@ -46,7 +49,7 @@ class Limits:
     variant_v2_batch_max_tool_calls: int = 48
     orig_alert_explosion_factor: int = 5
     orig_alert_explosion_floor: int = 50
-    llm_transport_retries: int = 2
+    llm_transport_retries: int = 5
     llm_request_timeout_seconds: int = 600
     llm_connect_timeout_seconds: int = 30
     llm_read_timeout_seconds: int = 300
@@ -92,7 +95,27 @@ def remaining(deadline: float | None, timeout: float) -> float:
 
 
 def command(args: list[str], timeout=120, cwd=None) -> str:
-    result = subprocess.run(args, cwd=cwd, capture_output=True, timeout=timeout)
-    if result.returncode:
-        raise RuntimeError(result.stderr.decode('utf-8', errors='replace')[-12000:])
-    return result.stdout.decode('utf-8', errors='replace')
+    from autoql.thread_limits import (
+        TRANSIENT_RESOURCE_RETRY_DELAYS,
+        is_transient_resource_error,
+        with_codeql_jvm_args,
+    )
+    effective_args = with_codeql_jvm_args(args)
+    delays = TRANSIENT_RESOURCE_RETRY_DELAYS
+    for attempt in range(len(delays) + 1):
+        try:
+            result = subprocess.run(effective_args, cwd=cwd, capture_output=True, timeout=timeout)
+        except BlockingIOError:
+            if attempt < len(delays):
+                time.sleep(delays[attempt])
+                continue
+            raise
+        if not result.returncode:
+            return result.stdout.decode('utf-8', errors='replace')
+        stderr_text = result.stderr.decode('utf-8', errors='replace')
+        stdout_text = result.stdout.decode('utf-8', errors='replace')
+        if attempt < len(delays) and is_transient_resource_error(stderr_text + '\n' + stdout_text):
+            time.sleep(delays[attempt])
+            continue
+        raise RuntimeError(stderr_text[-12000:])
+    raise RuntimeError('Command failed unexpectedly')

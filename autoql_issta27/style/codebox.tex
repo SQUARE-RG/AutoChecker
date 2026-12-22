@@ -1,0 +1,48 @@
+\usepackage{tcolorbox}
+\usepackage{tikz}
+% 注意：acmart 模板已内置 xcolor，无需重复写 \usepackage{xcolor}，直接定义颜色即可
+
+\definecolor{codebg}{HTML}{F7F8FA}      % 代码块浅灰背景
+\definecolor{codeborder}{HTML}{D0D7DE}  % 卡片边框灰
+\definecolor{codehead}{HTML}{EAECEF}    % 顶部文件名栏底色
+\definecolor{codekw}{HTML}{0550AE}      % Java 关键字深蓝
+\definecolor{codecm}{HTML}{6E7781}      % 注释与省略号浅灰
+\definecolor{fpbg}{HTML}{FFEBE9}        % FP 行整行浅红高亮
+\definecolor{fpborder}{HTML}{CF222E}    % FP 警示红（左竖条/边框/图标）
+\definecolor{fpbadgebg}{HTML}{FFD7D5}   % FP 徽章底色
+
+% 纯 TikZ 绘制的矢量警示三角图标（无字体依赖，任意缩放清晰）
+\newcommand{\warnicon}{%
+  \begin{tikzpicture}[baseline=0.05ex, scale=0.23]
+    \fill[fpborder, rounded corners=0.4pt] (0,0) -- (1.05,0) -- (0.525,0.92) -- cycle;
+    \fill[white] (0.455,0.34) rectangle (0.595,0.68);
+    \fill[white] (0.525,0.18) circle (0.075);
+  \end{tikzpicture}%
+}
+
+% 右侧红色报警徽章：[▲ Q0 FP]
+\newcommand{\fpbadge}{%
+  {\setlength{\fboxsep}{1.3pt}\setlength{\fboxrule}{0.4pt}%
+   \fcolorbox{fpborder}{fpbadgebg}{%
+     \warnicon\hspace{2.2pt}\textcolor{fpborder}{\sffamily\bfseries\scriptsize $Q_0$ FP}%
+   }}%
+}
+
+% 统一行高支撑与关键字/注释样式
+\newcommand{\codestrut}{\rule[-3.2pt]{0pt}{10.5pt}}
+\newcommand{\kw}[1]{\textcolor{codekw}{\textbf{#1}}}
+\newcommand{\cm}[1]{\textcolor{codecm}{#1}}
+
+% 普通代码行（左留白 7pt）
+\newcommand{\codeLine}[1]{%
+  \noindent\makebox[\linewidth][l]{\hspace{7pt}#1\codestrut}\par
+}
+
+% 红色误报高亮行（2.5pt 红色左边框 + 4.5pt 间距 = 7pt，与普通行严格对齐）
+\newcommand{\fpLine}[1]{%
+  \noindent\colorbox{fpbg}{%
+    \makebox[\linewidth]{%
+      \textcolor{fpborder}{\vrule width 2.5pt}\hspace{4.5pt}#1\hfill\fpbadge\hspace{6pt}\codestrut%
+    }%
+  }\par
+}

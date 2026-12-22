@@ -150,6 +150,18 @@ class StreamingTests(unittest.TestCase):
         with self.assertRaises(BudgetExceeded):
             self.gateway.call([], [], 'query')
 
+    def test_http_502_wrapper_error_is_retried_and_default_retries_raised(self):
+        class Fake502Wrapper(Exception):
+            def __init__(self):
+                super().__init__('502 Bad Gateway')
+                self.response = type('Resp', (), {'status_code': 502})()
+
+        self.assertEqual(Limits().llm_transport_retries, 5)
+        self.gateway.model = FakeModel([[Fake502Wrapper()], [AIMessageChunk(content='recovered')]])
+        self.assertEqual(self.gateway.call([], [], 'query').content, 'recovered')
+        self.assertEqual(len(self.gateway.records), 2)
+        self.assertEqual(self.gateway.records[1]['status'], 'success')
+
 
 if __name__ == '__main__':
     unittest.main()

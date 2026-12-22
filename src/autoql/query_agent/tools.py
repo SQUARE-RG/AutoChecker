@@ -20,6 +20,7 @@ from langchain_core.tools import tool
 
 from autoql.evidence_ast import extract_evidence_ast
 from autoql.runtime import write_json, write_text
+from .lsp_client import format_diagnostics
 from .nodes import validate_query_text
 
 
@@ -291,9 +292,10 @@ class QueryDraftContext:
 
     MAX_READ_LINES = 200
 
-    def __init__(self, output_dir: Path | str):
+    def __init__(self, output_dir: Path | str, lsp_client=None):
         self.output = Path(output_dir)
         self.draft_path = self.output / 'ql' / 'draft.ql'
+        self.lsp_client = lsp_client
         self.modified = False
 
     def reset(self, initial_code: str = '') -> None:
@@ -339,6 +341,11 @@ class QueryDraftContext:
         write_text(self.draft_path, validated)
         self.modified = True
         line_count = len(validated.splitlines())
+        if self.lsp_client is not None:
+            return (
+                f'Saved draft.ql ({line_count} lines). '
+                'Call check_query() to check for CodeQL syntax/type errors before replying SUBMIT.'
+            )
         return (
             f'Saved valid draft.ql ({line_count} lines). '
             'Stop calling tools and reply SUBMIT to compile and verify.'
@@ -396,11 +403,32 @@ class QueryDraftContext:
         hi = min(total, end_ln + 3)
         width = len(str(hi))
         snippet = '\n'.join(f'{ln:>{width}} | {lines[ln - 1]}' for ln in range(lo, hi + 1))
+        next_step = (
+            'After applying your edits, call check_query() to verify 0 errors before replying SUBMIT.'
+            if self.lsp_client is not None
+            else 'If no further edits are needed, stop calling tools and reply SUBMIT to compile and verify.'
+        )
         return (
             f'Updated draft.ql ({total} lines, {replaced} replacement(s)).\n'
             f'{snippet}\n'
-            'If no further edits are needed, stop calling tools and reply SUBMIT to compile and verify.'
+            f'{next_step}'
         )
+
+    def check_draft(self) -> str:
+        current = self.read_current()
+        if not current.strip():
+            return 'draft.ql is currently empty. Call write_query(query_code=...) first.'
+        try:
+            validate_query_text(current)
+        except ValueError as exc:
+            return f'Metadata/policy validation error in draft.ql: {exc}'
+        if self.lsp_client is None:
+            return (
+                'Metadata/policy validation passed. CodeQL LSP checker is not configured; '
+                'reply SUBMIT to run full compilation.'
+            )
+        result = self.lsp_client.check(self.draft_path, current)
+        return format_diagnostics(result)
 
     def tools(self):
         @tool
@@ -440,4 +468,18 @@ class QueryDraftContext:
                 replace_all=replace_all,
             )
 
-        return [read_query, write_query, edit_query]
+        result_tools = [read_query, write_query, edit_query]
+        if self.lsp_client is not None:
+            @tool
+            def check_query() -> str:
+                """Run fast CodeQL LSP syntax and type diagnostics on ``draft.ql``.
+
+                Takes no arguments. Call this after ``write_query`` or batched
+                ``edit_query`` calls to verify there are 0 errors before replying
+                ``SUBMIT``. If errors are reported, fix them with ``edit_query``
+                and re-run ``check_query``.
+                """
+                return self.check_draft()
+
+            result_tools.append(check_query)
+        return result_tools

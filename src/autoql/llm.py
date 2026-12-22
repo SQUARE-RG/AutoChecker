@@ -256,6 +256,9 @@ class StreamingLLM:
                 if isinstance(exc, (RequestDeadlineExceeded, BudgetExceeded)):
                     raise
                 code = getattr(exc, 'status_code', None)
+                if code is None:
+                    resp = getattr(exc, 'response', None)
+                    code = getattr(resp, 'status_code', None)
                 if (isinstance(exc, (TransientLLMError, TimeoutError) + TRANSIENT_TRANSPORT_ERRORS)
                         or code == 429
                         or (isinstance(code, int) and code >= 500)
@@ -294,5 +297,5 @@ class StreamingLLM:
             retry_if_exception_type=(TransientLLMError,),
             stop_after_attempt=self.limits.llm_transport_retries + 1,
             wait_exponential_jitter=True,
-            exponential_jitter_params={'initial': 1, 'max': 10},
+            exponential_jitter_params={'initial': 2, 'max': 30},
         ).invoke(None)
