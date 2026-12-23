@@ -49,7 +49,7 @@ class Limits:
     variant_v2_batch_max_tool_calls: int = 48
     orig_alert_explosion_factor: int = 5
     orig_alert_explosion_floor: int = 50
-    llm_transport_retries: int = 5
+    llm_transport_retries: int = 7
     llm_request_timeout_seconds: int = 600
     llm_connect_timeout_seconds: int = 30
     llm_read_timeout_seconds: int = 300

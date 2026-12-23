@@ -297,5 +297,5 @@ class StreamingLLM:
             retry_if_exception_type=(TransientLLMError,),
             stop_after_attempt=self.limits.llm_transport_retries + 1,
             wait_exponential_jitter=True,
-            exponential_jitter_params={'initial': 2, 'max': 30},
+            exponential_jitter_params={'initial': 3, 'max': 60},
         ).invoke(None)

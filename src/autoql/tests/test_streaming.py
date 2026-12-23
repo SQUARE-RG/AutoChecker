@@ -156,7 +156,7 @@ class StreamingTests(unittest.TestCase):
                 super().__init__('502 Bad Gateway')
                 self.response = type('Resp', (), {'status_code': 502})()
 
-        self.assertEqual(Limits().llm_transport_retries, 5)
+        self.assertEqual(Limits().llm_transport_retries, 7)
         self.gateway.model = FakeModel([[Fake502Wrapper()], [AIMessageChunk(content='recovered')]])
         self.assertEqual(self.gateway.call([], [], 'query').content, 'recovered')
         self.assertEqual(len(self.gateway.records), 2)
