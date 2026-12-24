@@ -4,9 +4,9 @@
 | --- | --- | --- | :---: | --- | --- |
 | 0 | `main.tex` + `abstract.tex` | Title + Abstract + CCS/Keywords | ~0.5 页 | ✅Ready（格式已对齐 `acmart` v2.22，前两段 215 词已人工定稿） | 🗂️Queued（待补第 3 段实验结果，预算 45–60 词） |
 | 1 | `introduction.tex` | Introduction | ~1.6 页 | ✅Ready（末期需与第 4 章术语对齐） | 🗂️Queued（待补实验结论段） |
-| 2 | `background.tex` | Motivating Example | ~2.0 页 | ✅Ready（示例图 🕛Scheduled 人工重画，需适当压缩占页） | / |
-| 3 | `strategies.tex` | Problem Formalization & Principled Variant Strategies | ~3.5 页 | ✅Ready（后续需配合 18 页上限做紧凑排版） | / |
-| 4 | `approach.tex` | The AutoQL Framework | ~3.5 页 | 📝In Progress（4.1–4.3 已修改，待审校 4.4） | / |
+| 2 | `background.tex` | Motivating Example | ~1.5 页 | ✅Ready（矢量图 `motivating_example-v3.pdf` 与文字均已定稿审校） | / |
+| 3 | `strategies.tex` | Problem Formulation & Principled Variant Strategies | ~2.2 页 | ✅Ready（3.1 精简 + 3.2 合并表 2 与 4 维概括已完成） | / |
+| 4 | `approach.tex` | The AutoQL Framework | ~3.5 页 | 📝In Progress（已按 3 阶段 × 4 Agent 框架重构，矢量架构图 `autoql_overview-v2.pdf` 已生成，待终审） | / |
 | 5 | `experimental_design.tex` | Experimental Design | ~1.5 页 | 🗂️Queued（待敲定数据集筛选准则、RQ1–RQ4、Baselines、指标） | / |
 | 6 | `results.tex` | Results | ~3.5 页 | / | 🧪Blocked（等待全量实验、消融、变体人工抽检结果） |
 | 7 | `threats_to_validity.tex` | Discussion & Threats to Validity | ~0.8 页 | 🕛Scheduled（含适用边界与失效归因讨论） | 🧪Blocked（结合实验失败案例补充） |

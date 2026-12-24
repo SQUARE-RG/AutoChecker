@@ -1,6 +1,7 @@
 # AutoQL 论文实验设计方案与 Baseline 采集规范（ISSTA 2027）
 
 > 用途：
+>
 > 1. 作为论文 **Section 5（Experimental Design）** 与 **Section 6（Results）** 的直接写作蓝图；
 > 2. 作为运行 **`qlcoder-baseline`**、**`AutoQL`** 与 **RQ4 消融实验** 的统一数据落盘与评测规范，保证 Baseline 只跑一轮即可支撑全部 RQ、无需返工。
 
@@ -9,12 +10,14 @@
 ## 一、评测数据集与客观筛选准则
 
 ### 1.1 数据来源（双源互补，零重叠）
-| 数据源 | 原始规模 | 年份覆盖 | 主要数据流 CWE 分布（亮点） | 学术价值 |
-| :--- | :---: | :---: | :--- | :--- |
-| **现有数据集**（`autoql_data/project_info.csv`，`cves/` 已建库 86 条） | 216（已建库 86） | 含 2024–2025 新 CVE | `CWE-022` (28)、`CWE-079` (16)、`CWE-094` (10)、`CWE-078` (7)、`CWE-502` (3)、`CWE-611` (3)、`CWE-918` (2) 等 | 包含最新 2024–2025 CVE，有效缓解 LLM 预训练数据污染质疑 |
-| **ChainVul-Java**（`reference/ChainVul/dataset/ChainVul_java.json`） | 69（与现有集 **0 重叠**） | 2014–2023 | `CWE-611` (12)、`CWE-079` (9)、`CWE-502` (5)、`CWE-089` (5)、`CWE-022` (5)、`CWE-094` (2)、`CWE-078` (1) 等 | 外部公开基准，大幅补齐 `CWE-611`、`CWE-089`、`CWE-502` 短板，且已在部分最新版仓库发现真实新漏洞 |
+
+| 数据源                                                                           |            原始规模            |       年份覆盖       | 主要数据流 CWE 分布（亮点）                                                                                                 | 学术价值                                                                                              |
+| :------------------------------------------------------------------------------- | :-----------------------------: | :------------------: | :-------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| **现有数据集**（`autoql_data/project_info.csv`，`cves/` 已建库 86 条） |        216（已建库 86）        | 含 2024–2025 新 CVE | `CWE-022` (28)、`CWE-079` (16)、`CWE-094` (10)、`CWE-078` (7)、`CWE-502` (3)、`CWE-611` (3)、`CWE-918` (2) 等 | 包含最新 2024–2025 CVE，有效缓解 LLM 预训练数据污染质疑                                              |
+| **ChainVul-Java**（`reference/ChainVul/dataset/ChainVul_java.json`）     | 69（与现有集 **0 重叠**） |      2014–2023      | `CWE-611` (12)、`CWE-079` (9)、`CWE-502` (5)、`CWE-089` (5)、`CWE-022` (5)、`CWE-094` (2)、`CWE-078` (1) 等   | 外部公开基准，大幅补齐 `CWE-611`、`CWE-089`、`CWE-502` 短板，且已在部分最新版仓库发现真实新漏洞 |
 
 ### 1.2 预先固定的筛选准则（防审稿人质疑 Cherry-Picking）
+
 所有筛选在运行任何工具**之前**按客观条件执行，并在论文 Section 5 以漏斗统计表如实披露（原始总数 $\to$ 双版本成功构建 CodeQL DB $\to$ 符合代码级数据流漏洞条件 $\to$ 最终实验集）：
 
 - **纳入标准（Inclusion Criteria）**：
@@ -39,6 +42,7 @@
 ## 三、研究问题（RQ1–RQ4）与评测设计
 
 ### RQ1：泛化有效性对比（AutoQL vs. QLCoder）
+
 > *AutoQL 合成的规则相比 QLCoder（及 AutoQL-Init、官方查询），在未见代码上的泛化表现如何？在四元组各维度上的差异体现在哪里？*
 
 采用**原仓库准入 + 两套“双方完全未见过”的泛化测试集**（彻底消除自证循环质疑）：
@@ -58,6 +62,7 @@
 ---
 
 ### RQ2：真实世界最新版代码仓库漏洞变体检测（实用价值与新漏洞发现）
+
 > *在 CVE 对应开源仓库的最新版本上，AutoQL、QLCoder 与官方查询各自报出多少告警、检出多少真实漏洞变体（含新发现漏洞）？*
 
 - **评测对象**：选取数据集（含 ChainVul 与现有数据集）中对应开源 Java 仓库的**最新主分支快照**（固定记录每个仓库的 `latest_commit_sha` 与构建日期），统一构建最新版 CodeQL 数据库。
@@ -73,38 +78,40 @@
 ---
 
 ### RQ3：成本与效率对比（AutoQL vs. QLCoder）
+
 > *AutoQL 相比 QLCoder 的时间、Token 与货币成本开销如何？*
 
 对比 **QLCoder**、**AutoQL-Init** 与 **AutoQL**，每条 CVE 均记录原始值并统计 **Mean / Median / P90**：
 
-| 指标类别 | 具体指标（与 `src/autoql/llm.py` 的 `usage_summary.json` 字段对齐） | 统计目的与口径说明 |
+| 指标类别 | 具体指标（与 `AutoQL` 的 `usage_summary.json` / `budget.json` 对齐） | 统计目的与口径说明 |
 | :--- | :--- | :--- |
 | **1. 时间效率** | • `total_wall_time_sec`（单 CVE 端到端总耗时）<br>• `llm_time_sec`（LLM API 调用累计等待耗时）<br>• `analysis_build_time_sec`（CodeQL 编译/运行 + 变体构建耗时）<br>• **分阶段耗时**：QLCoder（Phase 1/2/3）；AutoQL（Stage 1/2/3） | 拆解耗时瓶颈（LLM 推理 vs. 静态分析/构建），展示各阶段时间占比 |
-| **2. LLM 交互与 Token** | • `physical_requests`（LLM API 物理请求总次数）<br>• `rule_iterations`（规则生成/修复总迭代轮数）<br>• `known_input_tokens`（**总输入 Token，含缓存命中部分**）<br>• `known_cached_tokens`（缓存命中读取 Token，`input_token_details.cache_read`，为 `known_input_tokens` 的子集；未命中输入按 `max(0, known_input_tokens - known_cached_tokens)` 计算）<br>• `known_output_tokens`（**总输出 Token，含思考部分**）<br>• `known_reasoning_tokens`（思考过程 Token，`output_token_details.reasoning`，为 `known_output_tokens` 的子集）<br>• `known_total_tokens`（总 Token = `known_input_tokens + known_output_tokens`） | 与 `AutoQL` 当前 `usage_summary.json` 严格对齐；注意 QLCoder（Claude CLI 口径）的 `total_input_tokens` **不含**缓存读写，汇总时必须按第 4.3 节公式换算后再比较 |
-| **3. 货币成本** | • `known_cost_by_currency.CNY`（按同一份 `DEEPSEEK_PRICE_PER_1M_TOKENS` 单价表统一重算：`(cached * cache_hit + max(0, input - cached) * cache_miss + output * output_rate) / 1e6`）<br>• AutoQL 各阶段费用占比（`analysis` / `query` / `seed` / `router` / `variant` / `query_generalization`） | **重要防坑**：`qlcoder-baseline/src/pricing.py` 对 DeepSeek 填入的单价 `0.04 / 2.0 / 8.0` 与 AutoQL `llm_provider.py` 的 **CNY** 单价数值完全相同，只是字段误标成了 `total_cost_usd`；论文汇报时必须统一币种（同按 CNY 核算，或在论文表内按同一汇率统一换算 USD） |
-| **4. 性价比与扫描效率** | • **单条有效规则成本**（`Total Cost / #Verified Rules`）<br>• **规则扫描耗时**（`latest_scan_time_sec`：在 RQ2 最新版仓库上执行 `codeql analyze` 的耗时） | 说明“一次离线合成、长期反复扫描”的摊销成本，并验证泛化规则无查询性能退化 |
+| **2. LLM 调用与 Token** | • `llm_calls`（**逻辑大模型调用次数**，不含底层网络重试：AutoQL 取 `budget.json` 的 `logical_calls`，QLCoder 取各阶段 `phase*_output.txt` 末尾 `result.num_turns`）<br>• `rule_iterations`（规则生成/修复总迭代轮数）<br>• `known_input_tokens`（**总输入 Token，含缓存命中部分**）<br>• `known_cached_tokens`（缓存命中读取 Token，`input_token_details.cache_read`，为 `known_input_tokens` 的子集；未命中输入按 `max(0, known_input_tokens - known_cached_tokens)` 计算）<br>• `known_output_tokens`（**总输出 Token，含思考部分**）<br>• `known_reasoning_tokens`（思考过程 Token，`output_token_details.reasoning`，为 `known_output_tokens` 的子集）<br>• `known_total_tokens`（总 Token = `known_input_tokens + known_output_tokens`）<br>• **以上 `llm_calls` 与全部 Token 字段均先按阶段分别统计，再累加求总和** | 与 `AutoQL` 当前 `usage_summary.json` / `budget.json` 严格对齐；`llm_calls` 与 Token 同粒度分阶段拆解（QLCoder：`phase1` / `phase2` / `phase3`；AutoQL：`analysis` / `query` / `seed` / `router` / `variant` / `query_generalization`）。注意 QLCoder（Claude CLI 口径）的 `total_input_tokens` **不含**缓存读写，汇总时必须按第 4.3 节公式逐阶段换算后再求和比较 |
+| **3. 货币成本** | • `cost_cny`（按同一份 `DEEPSEEK_PRICE_PER_1M_TOKENS` 单价表逐阶段重算并求总和：`(cached * cache_hit + max(0, input - cached) * cache_miss + output * output_rate) / 1e6`；对应 AutoQL `usage_summary.json` 的 `known_cost_by_currency.CNY`）<br>• 各阶段费用及占比（与 `llm_calls` / Token 采用完全一致的分阶段键） | **重要防坑**：`qlcoder-baseline/src/pricing.py` 对 DeepSeek 填入的单价 `0.04 / 2.0 / 8.0` 与 AutoQL `llm_provider.py` 的 **CNY** 单价数值完全相同，只是字段误标成了 `total_cost_usd`；论文汇报时必须统一币种（同按 CNY 核算，或在论文表内按同一汇率统一换算 USD） |
+| **4. 性价比与扫描效率** | • **单条有效规则成本**（`Total Cost / #Verified Rules`）• **规则扫描耗时**（`latest_scan_time_sec`：在 RQ2 最新版仓库上执行 `codeql analyze` 的耗时）                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | 说明“一次离线合成、长期反复扫描”的摊销成本，并验证泛化规则无查询性能退化                                                                                                                                                                                                            |
 
 ---
 
 ### RQ4：消融实验（四元组策略维度贡献 + 可选机制消融）
+
 > *四元组 $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ 各自的变体策略对规则泛化有多大贡献？*
 
 - **控制变量（消除上游随机方差）**：对每个消融实验 CVE，**冻结 Stage 1 产出的 `spec` 和 $Q_0$，以及 Stage 2 产出的完整训练变体集 $\mathcal{V}_{\text{train}}$**，**仅重跑 Stage 3（Refinement）**，极大节省成本且保证严格公平。
 - **消融分组（Leave-One-Dimension-Out 留一法）**：
   1. **`AutoQL-Init` ($Q_0$)**：不做任何变体精炼（下界基线）；
-  2. **`w/o Source (S)`**：在 Stage 3 反馈中移除 `V-S1`、`V-S2`；
-  3. **`w/o Sink (K)`**：在 Stage 3 反馈中移除 `V-K1a`、`V-K1b`、`V-K2`、`V-K3`；
-  4. **`w/o Propagation (P)`**：在 Stage 3 反馈中移除 `V-P1`、`V-P2`、`V-P3a`、`V-P3b`；
-  5. **`w/o Barrier (B)`**：在 Stage 3 反馈中移除 `V-B1`、`V-B2`、`V-B3`；
+  2. **`w/o Source (S)`**：在 Stage 3 反馈中移除 `S1`、`S2`；
+  3. **`w/o Sink (K)`**：在 Stage 3 反馈中移除 `K1`、`K2`、`K3`、`K4`；
+  4. **`w/o Propagation (P)`**：在 Stage 3 反馈中移除 `P1`、`P2`、`P3`、`P4`；
+  5. **`w/o Barrier (B)`**：在 Stage 3 反馈中移除 `B1`、`B2`、`B3`；
   6. **`AutoQL (Full)`**：全部四维策略启用；
   7. *(推荐附加 1–2 组低成本机制消融，仅需各多跑 1 轮 Stage 3)*：
      - **`w/o Source-Hiding`**：将 $\mathcal{V}_{\text{train}}$ 源码直接提供给 Refinement Agent，检验是否在 $\mathcal{V}_{\text{train}}$ 得分更高但在 $\mathcal{V}_{\text{test}}$ / 官方套件上泛化更差（二次过拟合）；
-     - **`w/o TN Variants`**：在 Stage 3 反馈中移除全部负例策略（`V-S2`、`V-K3`、`V-B1`），检验精炼是否引发误报激增。
+     - **`w/o TN Variants`**：在 Stage 3 反馈中移除全部负例策略（`S2`、`K4`、`B3`），检验精炼是否引发误报激增。
 - **消融产出的测试集（严禁只在 $\mathcal{V}_{\text{train}}$ 上自测！）**：
   所有消融组生成的规则统一在以下**两套双方均未见过的测试集**上评估：
   1. **未见变体测试集 $\mathcal{V}_{\text{test}}$**（按 $\mathcal{S}/\mathcal{K}/\mathcal{P}/\mathcal{B}$ 四个维度分别汇报通过率与 F1，形成 **4×4 正交影响矩阵**，证明去掉哪一维就主要掉哪一维的未见泛化分）；
   2. **未见过的 CodeQL 官方安全测试套件**（汇报 Precision / Recall / F1，证明去掉任一维度均会损害真实外部基准上的泛化精度或召回率）。
-  *(同时确认各消融组仍满足原 CVE 仓库验证与无关告警约束。)*
+     *(同时确认各消融组仍满足原 CVE 仓库验证与无关告警约束。)*
 
 ---
 
@@ -115,72 +122,84 @@
 ### 4.1 超参数对照表（QLCoder 官方默认 vs. AutoQL 代码默认）
 
 #### A. 公共对齐参数（两边完全一致）
-| 参数 | 设定值 | 说明 |
-| :--- | :---: | :--- |
-| **底层 LLM 模型** | 两边完全一致（同一精确模型 ID） | 禁止不同模型对比 |
-| **CodeQL 版本** | `2.23.3`（同版 `java-queries` / `java-all`） | 同步修改 `qlcoder-baseline/src/config.py` |
-| **单 CVE 墙钟超时** | **`3600s`（60 分钟）** | 批处理外层统一设置 `--timeout 3600`，避免 45 分钟误杀大仓库 |
-| **单次 CodeQL 超时** | 编译 `180s` / 查询运行 `300s` | 两边底层执行容忍度保持一致 |
+
+| 参数                       |                       设定值                       | 说明                                                          |
+| :------------------------- | :------------------------------------------------: | :------------------------------------------------------------ |
+| **底层 LLM 模型**    |          两边完全一致（同一精确模型 ID）          | 禁止不同模型对比                                              |
+| **CodeQL 版本**      | `2.23.3`（同版 `java-queries` / `java-all`） | 同步修改 `qlcoder-baseline/src/config.py`                   |
+| **单 CVE 墙钟超时**  |           **`3600s`（60 分钟）**           | 批处理外层统一设置 `--timeout 3600`，避免 45 分钟误杀大仓库 |
+| **单次 CodeQL 超时** |         编译 `180s` / 查询运行 `300s`         | 两边底层执行容忍度保持一致                                    |
 
 #### B. QLCoder（Baseline）超参数 — 严格沿用其论文（`2511.08462v5.pdf` §3.2）官方默认值
-| 参数 | 设定值 | 代码位置与依据 |
-| :--- | :---: | :--- |
-| **最大迭代轮数** (`--max-iteration`) | **`10`** | 论文官方默认值 $N = 10$（`src/ql_agent.py`） |
-| **单轮最大对话/工具轮数** (`--max-turns`) | **`50`** | 论文官方默认值 $M = 50$（`src/agent_backends/claude_backend.py`） |
-| **工具模式** (`--ablation-mode`) | **`full`** | 开启 ChromaDB RAG + `codeql-lsp-mcp` + AST 提取 |
-| **Ground-Truth 隔离** | **开启** | 保持 `test_ground_truth_isolation.py` 的目录读隔离生效 |
-| **理论最大调用上限** | **550 turns**（Phase 1: 50 + Phase 3: 10×50） | 严格宽于 AutoQL Stage 1，彻底避免“压低 Baseline”质疑 |
+
+| 参数                                              |                        设定值                        | 代码位置与依据                                                        |
+| :------------------------------------------------ | :--------------------------------------------------: | :-------------------------------------------------------------------- |
+| **最大迭代轮数** (`--max-iteration`)      |                   **`10`**                   | 论文官方默认值 $N = 10$（`src/ql_agent.py`）                      |
+| **单轮最大对话/工具轮数** (`--max-turns`) |                   **`50`**                   | 论文官方默认值 $M = 50$（`src/agent_backends/claude_backend.py`） |
+| **工具模式** (`--ablation-mode`)          |                  **`full`**                  | 开启 ChromaDB RAG + `codeql-lsp-mcp` + AST 提取                     |
+| **Ground-Truth 隔离**                       |                    **开启**                    | 保持 `test_ground_truth_isolation.py` 的目录读隔离生效              |
+| **理论最大调用上限**                        | **550 turns**（Phase 1: 50 + Phase 3: 10×50） | 严格宽于 AutoQL Stage 1，彻底避免“压低 Baseline”质疑                |
 
 #### C. AutoQL 超参数 — 直接沿用 `src/autoql/runtime.py` (`Limits`) 当前默认值
-| 代码阶段 | 参数名 | 默认值 | 说明 |
-| :--- | :--- | :---: | :--- |
-| **Stage 1（`initial`）** | `analysis_max_model_calls` / `analysis_max_tool_calls` | **30 / 60** | Analysis Agent 调用上限（`spec_repair_limit=2`, `evidence_refresh_limit=3`） |
-| **Stage 1（`initial`）** | `max_query_attempts` ($T_1$) | **7** | $Q_0$ 最大候选尝试数（含最多 `max_compile_repairs=3`、`max_semantic_repairs=3`） |
-| **Stage 1（`initial`）** | `query_model_calls_per_attempt` / `max_query_model_calls` | **14 / 100** | 单次尝试 14 次模型调用（末 5 轮关闭检索确保提交）；Stage 1 Query 封顶 100 次 |
-| **Stage 2（`generalization`）** | `seed_max_model_calls` / `seed_max_tool_calls` / `seed_semantic_max_regens` | **25 / 60 / 2** | 种子提取与重提预算（`seed` 阶段总上限 `25 × 3 = 75`） |
-| **Stage 2（`generalization`）** | `router_max_rounds` ($K_{\max}$) / `router_max_model_calls` | **3 / 6** | 行为一致性对齐最大轮数与模型调用上限 |
+
+| 代码阶段                                | 参数名                                                                                    |        默认值        | 说明                                                                                                                    |
+| :-------------------------------------- | :---------------------------------------------------------------------------------------- | :-------------------: | :---------------------------------------------------------------------------------------------------------------------- |
+| **Stage 1（`initial`）**        | `analysis_max_model_calls` / `analysis_max_tool_calls`                                |   **30 / 60**   | Analysis Agent 调用上限（`spec_repair_limit=2`, `evidence_refresh_limit=3`）                                        |
+| **Stage 1（`initial`）**        | `max_query_attempts` ($T_1$)                                                          |      **7**      | $Q_0$ 最大候选尝试数（含最多 `max_compile_repairs=3`、`max_semantic_repairs=3`）                                  |
+| **Stage 1（`initial`）**        | `query_model_calls_per_attempt` / `max_query_model_calls`                             |  **14 / 100**  | 单次尝试 14 次模型调用（末 5 轮关闭检索确保提交）；Stage 1 Query 封顶 100 次                                            |
+| **Stage 2（`generalization`）** | `seed_max_model_calls` / `seed_max_tool_calls` / `seed_semantic_max_regens`         | **25 / 60 / 2** | 种子提取与重提预算（`seed` 阶段总上限 `25 × 3 = 75`）                                                              |
+| **Stage 2（`generalization`）** | `router_max_rounds` ($K_{\max}$) / `router_max_model_calls`                         |    **3 / 6**    | 行为一致性对齐最大轮数与模型调用上限                                                                                    |
 | **Stage 2（`generalization`）** | `variant_max_active_strategies` / `variant_v2_batch_max_model_calls` / `tool_calls` | **8 / 24 / 48** | 单 CVE 最多 8 条活跃策略；`variant` 阶段总封顶 `20 × 4 = 80`（不含额外构造的评测集 $\mathcal{V}_{\text{test}}$） |
-| **Stage 2（`generalization`）** | `generalization_max_query_attempts` ($T_2$) / `compile` / `semantic` | **7 / 3 / 4** | Stage 2 独立精炼预算；`generalization_max_query_model_calls=100` |
-| **Stage 2（`generalization`）** | `early_stop_stagnant_rounds` | **2** | 连续 2 轮无变体得分提升即早停 |
-| **Stage 2（`generalization`）** | `orig_alert_explosion_factor` / `orig_alert_explosion_floor` | **5 / 50** | 原仓库无关告警门控阈值 $\max(5 \times \text{alerts}(Q_0), 50)$ |
+| **Stage 2（`generalization`）** | `generalization_max_query_attempts` ($T_2$) / `compile` / `semantic`              |  **7 / 3 / 4**  | Stage 2 独立精炼预算；`generalization_max_query_model_calls=100`                                                      |
+| **Stage 2（`generalization`）** | `early_stop_stagnant_rounds`                                                            |      **2**      | 连续 2 轮无变体得分提升即早停                                                                                           |
+| **Stage 2（`generalization`）** | `orig_alert_explosion_factor` / `orig_alert_explosion_floor`                          |   **5 / 50**   | 原仓库无关告警门控阈值 $\max(5 \times \text{alerts}(Q_0), 50)$                                                        |
 
 ### 4.2 开跑前必检的 5 项公平性对齐
+
 - [ ] **同底座 LLM**：确认 `qlcoder-baseline --model` 与 `AutoQL` 使用**完全相同的底层模型**（及一致的推理配置）。
 - [ ] **同版本 CodeQL**：确认 `qlcoder-baseline/src/config.py` 中的 `CODEQL_HOME`、`SECURITY_QLPACK_PATH`、`LIBRARY_QLPACK_PATH` 全部指向本机 **CodeQL 2.23.3**（与 AutoQL 完全一致，避免默认的 `1.6.1 / 7.4.0`）。
 - [ ] **同一套双版本 DB 与元数据**：确保 `qlcoder-baseline` 读取与 AutoQL 完全相同的 `/root/code_check/cves/<CVE>/{CVE-vul, CVE-fix, CVE.diff}`，并同步修正后的 `fix_info.csv` / `project_info.csv`（如 `CVE-2022-32287` 等已校正提交）。
 - [ ] **满配工具 + 防泄露隔离**：启用 `--ablation-mode full --max-iteration 10`（内部 `--max-turns 50`），确认 ChromaDB 服务与 `codeql-lsp-mcp` 正常运行，且 `test_ground_truth_isolation.py` 对应的 Ground-Truth 路径隔离机制处于生效状态。
 - [ ] **1 条 CVE 冒烟验证**：正式批量前先跑 1 条（如 `CVE-2022-25842`），核实输出目录里成功落盘了最终 `.ql` 以及**非零**的 `total_input_tokens`、`total_cache_read_tokens`、`total_output_tokens`、`duration_seconds`。
 
-### 4.3 Token 口径换算与统一落盘 Schema（严格对齐 `src/autoql/llm.py`）
+### 4.3 Token、LLM 调用次数口径换算与统一落盘 Schema（严格对齐 `src/autoql/llm.py`）
 
-#### A. 关键口径差异与换算公式（严防 RQ3 算错 5–10 倍！）
-- **AutoQL（OpenAI / LangChain 口径，`usage_summary.json`）**：
+#### A. 关键口径差异与逐阶段换算规则（严防 RQ3 算错！）
+
+**统一原则**：`llm_calls`、各 Token 项与 `cost_cny` **全部先按阶段（`by_phase`）分别统计，再严格累加求总和（`total`）**。
+
+- **AutoQL（OpenAI / LangChain 口径，`usage_summary.json` + `budget.json`）**：
+  - 阶段键：`analysis`、`query`、`seed`、`router`、`variant`、`query_generalization`（论文汇报时归并为 Stage 1 = `analysis + query`，Stage 2 = `seed + router + variant`，Stage 3 = `query_generalization`）；
+  - `llm_calls` = `budget.json` 中对应阶段的 `logical_calls`（一次模型推理计 1 次，排除底层 HTTP 网络重试），总和 `total.llm_calls = sum(by_phase[*].llm_calls)`；
   - `known_input_tokens` = **总输入 Token（已包含 `known_cached_tokens`）**；
-  - `known_cached_tokens` = `input_token_details.cache_read`（缓存命中读取）；
-  - 未命中缓存输入 = `max(0, known_input_tokens - known_cached_tokens)`；
+  - `known_cached_tokens` = `input_token_details.cache_read`（缓存命中读取）；未命中缓存输入 = `max(0, known_input_tokens - known_cached_tokens)`；
   - `known_output_tokens` = **总输出 Token（已包含 `known_reasoning_tokens`）**；
   - `known_total_tokens` = `known_input_tokens + known_output_tokens`；
-  - 计费公式（CNY）：`(known_cached_tokens * input_cache_hit + max(0, known_input_tokens - known_cached_tokens) * input_cache_miss + known_output_tokens * output) / 1_000_000`。
-- **QLCoder（Anthropic / Claude CLI 口径，`claude_backend.py`）**：
-  - `total_input_tokens` **不包含**缓存读（`total_cache_read_tokens`）和缓存写（`total_cache_creation_tokens`）！
-  - 因此在汇总对齐到 AutoQL 统一字段时，**必须按以下公式换算**（且 `cache_creation` 按 `pricing.py` 计入非缓存命中输入成本）：
+  - `cost_cny`（对应 `known_cost_by_currency.CNY`）：`(known_cached_tokens * input_cache_hit + max(0, known_input_tokens - known_cached_tokens) * input_cache_miss + known_output_tokens * output) / 1_000_000`。
+- **QLCoder（Anthropic / Claude CLI 口径，`claude_backend.py` + `phase*_output.txt`）**：
+  - 阶段键：`phase1`、`phase2`（纯脚本无 LLM 调用时记为 `0`）、`phase3`（由所有 `phase3_iter_1..k` 逐轮累加得到）；
+  - `llm_calls` = 对应阶段 `phase*_output.txt` 末尾 `"type": "result"` 对象中的 `num_turns`（`phase3.llm_calls = sum(phase3_iter_k.num_turns)`，`total.llm_calls = sum(by_phase[*].llm_calls)`）；若某轮因超时中断缺失 `result` 对象，则兜底统计已落盘事件流中去重后的 `assistant` 消息 ID 数，并标记该轮数据不完整；
+  - Token 口径换算：Claude CLI 的 `total_input_tokens` **不包含**缓存读（`total_cache_read_tokens`）和缓存写（`total_cache_creation_tokens`）！每个阶段必须先按以下公式换算后再求和（`cache_creation` 按 `pricing.py` 计入非缓存命中输入成本）：
     - `known_cached_tokens = total_cache_read_tokens`
     - `known_input_tokens = total_input_tokens + total_cache_read_tokens + total_cache_creation_tokens`
     - `known_output_tokens = total_output_tokens`
     - `known_reasoning_tokens = 0`（如 CLI 未拆分）
     - `known_total_tokens = known_input_tokens + known_output_tokens`
-  - **币种注意**：`qlcoder-baseline/src/pricing.py` 中 DeepSeek 的 `0.04 / 2.0 / 8.0` 与 AutoQL `src/llm_interface/llm_provider.py` 中 `DEEPSEEK_PRICE_PER_1M_TOKENS` 的 **CNY** 数值完全一致，汇总时统一按 **CNY** 归档（`known_cost_by_currency.CNY`），切勿误当 USD 乘汇率！
+  - **币种注意**：`qlcoder-baseline/src/pricing.py` 中 DeepSeek 的 `0.04 / 2.0 / 8.0` 与 AutoQL `src/llm_interface/llm_provider.py` 中 `DEEPSEEK_PRICE_PER_1M_TOKENS` 的 **CNY** 数值完全一致，汇总时统一按 **CNY** 归档为 `cost_cny`，切勿误当 USD 乘汇率！
+- **数据完整性自检（不写入对比 Schema）**：汇总脚本在归档前校验 AutoQL 的 `unknown_usage_requests == 0`、`unknown_cost_requests == 0` 以及 QLCoder 的 `parsing_errors == []`；一旦非零即告警排查，避免静默漏记污染统计。
 
 #### B. 原始文件留存与最终 `.ql` 选取口径
+
 1. **原始文件留存**（每条 CVE 独立目录，严禁覆盖清理）：
    - 每轮生成的 `.ql`（`CVE-*-query-iter-N.ql`）与明确选定的最终 `.ql`；
-   - `phase1_metrics.json`、`phase2_metrics.json`、`phase3_iteration_*_metrics.json`；
-   - `token_usage_summary.txt` 与完整运行日志 `.log`。
+   - `phase1_metrics.json`、`phase2_metrics.json`、`phase3_iter_*_metrics.json`；
+   - `phase1_output.txt`、`phase3_iter_*_output.txt`（含 Claude CLI 原始 JSON 事件流，用于提取逐阶段 `num_turns` 及超时兜底解析）；
+   - `iterative_metadata.json`、`token_usage_summary.txt` 与完整运行日志 `.log`。
 2. **最终 `.ql` 选取口径（提前写死，两边统一）**：
    - 若在第 $k \le 10$ 轮通过单提交验证，取 `iter-k.ql` 作为最终产出（`final_status = "verified"`）；
    - 若跑满 10 轮仍未通过验证，标记 `final_status = "unverified"`（或 `"timeout"` / `"crash"`），同时保留最后一个可编译的 `.ql` 路径备查（主表口径：未通过原仓库单提交验证的规则按失败计，或在附录做敏感性说明，保证 QLCoder 与 AutoQL 判定规则完全一致）。
 
-#### C. 统一结构化汇总字段（`baseline_summary.jsonl`，`usage` 字段与 AutoQL `usage_summary.json` 完全一致）
+#### C. 统一结构化汇总字段（`baseline_summary.jsonl`，`llm_calls` 与 Token/费用同结构分阶段统计并求总和）
 
 ```json
 {
@@ -196,35 +215,67 @@
   "final_status": "verified | unverified | timeout | crash",
   "stop_reason": "passed_both_dbs | max_iteration_reached | ...",
   "final_ql_path": "path/to/CVE-2022-25842-query-iter-k.ql",
-  "total_iterations": 3,
+  "rule_iterations": 3,
   "verified_iter": 3,
   "timing": {
     "total_wall_time_sec": 0.0,
-    "phase1_time_sec": 0.0,
-    "phase2_time_sec": 0.0,
-    "phase3_time_sec": 0.0,
     "llm_time_sec": 0.0,
-    "analysis_build_time_sec": 0.0
+    "analysis_build_time_sec": 0.0,
+    "by_phase_sec": {
+      "phase1": 0.0,
+      "phase2": 0.0,
+      "phase3": 0.0
+    }
   },
   "usage": {
-    "physical_requests": 0,
-    "known_total_tokens": 0,
-    "known_input_tokens": 0,
-    "known_output_tokens": 0,
-    "known_cached_tokens": 0,
-    "known_reasoning_tokens": 0,
-    "unknown_usage_requests": 0,
-    "unknown_cost_requests": 0,
-    "known_cost_by_currency": {
-      "CNY": 0.0
+    "by_phase": {
+      "phase1": {
+        "llm_calls": 0,
+        "known_input_tokens": 0,
+        "known_cached_tokens": 0,
+        "known_output_tokens": 0,
+        "known_reasoning_tokens": 0,
+        "known_total_tokens": 0,
+        "cost_cny": 0.0
+      },
+      "phase2": {
+        "llm_calls": 0,
+        "known_input_tokens": 0,
+        "known_cached_tokens": 0,
+        "known_output_tokens": 0,
+        "known_reasoning_tokens": 0,
+        "known_total_tokens": 0,
+        "cost_cny": 0.0
+      },
+      "phase3": {
+        "llm_calls": 0,
+        "known_input_tokens": 0,
+        "known_cached_tokens": 0,
+        "known_output_tokens": 0,
+        "known_reasoning_tokens": 0,
+        "known_total_tokens": 0,
+        "cost_cny": 0.0
+      }
     },
-    "raw_qlcoder_cache_creation_tokens": 0
+    "total": {
+      "llm_calls": 0,
+      "known_input_tokens": 0,
+      "known_cached_tokens": 0,
+      "known_output_tokens": 0,
+      "known_reasoning_tokens": 0,
+      "known_total_tokens": 0,
+      "cost_cny": 0.0
+    }
   }
 }
 ```
 
+> 注：AutoQL 侧采用完全一致的 `usage.by_phase` + `usage.total` 结构，仅将 `by_phase` 的键替换为 AutoQL 各阶段（`analysis`、`query`、`seed`、`router`、`variant`、`query_generalization`）；`total` 始终严格等于 `by_phase` 所有子项的逐字段之和。QLCoder 的 `phase3` 各项等于所有 `phase3_iter_1..k` 对应字段之和（如需回溯单轮明细，可直接从保留的 `phase3_iter_*_{metrics.json,output.txt}` 读取）。
+
 ### 4.4 独立统一离线评测（消除口径偏差）
+
 所有方法（`QLCoder`、`AutoQL-Init`、`AutoQL`、`Official CodeQL`、以及 RQ4 各消融组）生成最终 `.ql` 后，**全部交由同一套独立离线评测脚本**在相同 CodeQL 2.23.3 环境下执行：
+
 - **评测 1（原 CVE 仓库）**：输出 `orig_verified`、`orig_non_target_alerts`、`orig_sarif_path`；
 - **评测 2（官方安全测试套件）**：输出 `suite_id`、`tp / fp / fn / tn`、`precision / recall / f1`；
 - **评测 3（未见变体测试集 $\mathcal{V}_{\text{test}}$）**：输出逐策略 PASS/FAIL、`precision / recall / f1` 及 $\mathcal{S}/\mathcal{K}/\mathcal{P}/\mathcal{B}$ 四维分项得分；

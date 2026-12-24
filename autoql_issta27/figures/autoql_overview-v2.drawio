@@ -1,0 +1,351 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mxfile host="app.diagrams.net" agent="Mozilla/5.0" version="24.7.17" type="device">
+  <diagram id="autoql-overview-v2" name="AutoQL Architecture (3 Stages x 4 Agents)">
+    <mxGraphModel dx="1280" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1184" pageHeight="496" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- ==================== BACKGROUND CONTAINERS (Drawn First) ==================== -->
+        <!-- Input Card -->
+        <mxCell id="10" value="" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#F8FAFC;strokeColor=#64748B;strokeWidth=1.5;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="10" y="136" width="122" height="148" as="geometry"/>
+        </mxCell>
+        <mxCell id="11" value="INPUT" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#334155;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=12;fontStyle=1;fontColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="33" y="146" width="76" height="22" as="geometry"/>
+        </mxCell>
+        <mxCell id="12" value="&lt;div style='line-height:1.45;'&gt;&lt;b&gt;CVE Advisory &lt;i&gt;D&lt;/i&gt;&lt;/b&gt;&lt;br/&gt;Patch diff&lt;br/&gt;Code snapshots&lt;br/&gt;(&lt;i&gt;P&lt;/i&gt;&lt;sub&gt;vuln&lt;/sub&gt;, &lt;i&gt;P&lt;/i&gt;&lt;sub&gt;fix&lt;/sub&gt;)&lt;br/&gt;&amp;amp; region &lt;i&gt;L&lt;/i&gt;&lt;sub&gt;cve&lt;/sub&gt;&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=12.3;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="15" y="174" width="112" height="102" as="geometry"/>
+        </mxCell>
+
+        <!-- Stage 1 Container -->
+        <mxCell id="20" value="" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#F8FAFC;strokeColor=#CBD5E1;strokeWidth=1.5;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="156" y="50" width="236" height="374" as="geometry"/>
+        </mxCell>
+        <mxCell id="21" value="Stage 1 (§4.1): Analysis &amp; Drafting" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#E2E8F0;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=12.5;fontStyle=1;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="166" y="58" width="216" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Highlighted Innovation Core Container -->
+        <mxCell id="40" value="" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=1.9;dashed=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="430" y="12" width="584" height="442" as="geometry"/>
+        </mxCell>
+        <mxCell id="41" value="Variant-Guided Generalization Core" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#0369A1;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="566" y="19" width="312" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Stage 2 Container -->
+        <mxCell id="50" value="" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#BAE6FD;strokeWidth=1.5;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="442" y="50" width="250" height="374" as="geometry"/>
+        </mxCell>
+        <mxCell id="51" value="Stage 2 (§4.2): Variant Construction" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=12.2;fontStyle=1;fontColor=#0C4A6E;" vertex="1" parent="1">
+          <mxGeometry x="450" y="58" width="234" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Stage 3 Container (Generous 54px Channel Between Stage 2 & Stage 3) -->
+        <mxCell id="80" value="" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#BAE6FD;strokeWidth=1.5;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="746" y="50" width="256" height="374" as="geometry"/>
+        </mxCell>
+        <mxCell id="81" value="Stage 3 (§4.3): Variant-Driven Refinement" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=12;fontStyle=1;fontColor=#0C4A6E;" vertex="1" parent="1">
+          <mxGeometry x="752" y="58" width="244" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Output Card -->
+        <mxCell id="100" value="" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#F0FDF4;strokeColor=#15803D;strokeWidth=1.8;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1050" y="132" width="124" height="156" as="geometry"/>
+        </mxCell>
+        <mxCell id="101" value="OUTPUT" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#15803D;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=12;fontStyle=1;fontColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1070" y="142" width="84" height="22" as="geometry"/>
+        </mxCell>
+        <mxCell id="102" value="&lt;div style='line-height:1.42;'&gt;&lt;font color='#14532D'&gt;&lt;b&gt;Generalized&lt;br/&gt;Rule &lt;i&gt;Q&lt;/i&gt;&lt;sup&gt;*&lt;/sup&gt;&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;• Verified Eq. (1)&lt;br/&gt;• Alert controlled&lt;br/&gt;• Best pass on &lt;i&gt;V&lt;/i&gt;&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="1054" y="170" width="116" height="110" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== STAGE 1 INTERNAL NODES ==================== -->
+        <mxCell id="22" value="&lt;div style='line-height:1.3;'&gt;&lt;font color='#3730A3'&gt;&lt;b&gt;1. Analysis Agent&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#334155'&gt;Root-cause summary &amp;amp;&lt;br/&gt;verbatim code slicing&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="188" y="94" width="194" height="68" as="geometry"/>
+        </mxCell>
+        <mxCell id="25" value="&lt;div style='line-height:1.3;'&gt;&lt;font color='#3730A3'&gt;&lt;b&gt;2. Drafting Agent&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#334155'&gt;Draft &amp;amp; repair rule via&lt;br/&gt;AST/docs (≤ &lt;i&gt;T&lt;/i&gt;&lt;sub&gt;1&lt;/sub&gt; rounds)&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="188" y="200" width="194" height="68" as="geometry"/>
+        </mxCell>
+        <mxCell id="27" value="&lt;div style='line-height:1.32;'&gt;&lt;font color='#92400E'&gt;&lt;b&gt;Single-Commit Check&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#475569'&gt;Syntax + Eq. (1) on (&lt;i&gt;P&lt;/i&gt;&lt;sub&gt;vuln&lt;/sub&gt;, &lt;i&gt;P&lt;/i&gt;&lt;sub&gt;fix&lt;/sub&gt;)&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontFamily=Helvetica;fontSize=11.8;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="188" y="302" width="194" height="66" as="geometry"/>
+        </mxCell>
+        <mxCell id="30" value="Initial Rule &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt; ✓" style="rounded=1;arcSize=30;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#0F766E;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontStyle=1;fontColor=#0F766E;" vertex="1" parent="1">
+          <mxGeometry x="223" y="384" width="124" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== STAGE 2 INTERNAL NODES ==================== -->
+        <mxCell id="52" value="&lt;div style='line-height:1.25;'&gt;&lt;b&gt;13 Strategies &lt;i&gt;T&lt;/i&gt;&lt;/b&gt;&lt;br/&gt;⟨&lt;i&gt;S, K, P, B&lt;/i&gt;⟩&lt;/div&gt;" style="rounded=1;arcSize=16;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=#115E59;" vertex="1" parent="1">
+          <mxGeometry x="451" y="88" width="114" height="34" as="geometry"/>
+        </mxCell>
+        <mxCell id="53" value="&lt;div style='line-height:1.25;'&gt;&lt;b&gt;Security API&lt;/b&gt;&lt;br/&gt;Catalog&lt;/div&gt;" style="rounded=1;arcSize=16;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=#115E59;" vertex="1" parent="1">
+          <mxGeometry x="571" y="88" width="112" height="34" as="geometry"/>
+        </mxCell>
+
+        <!-- Agent 3: Variant Agent Container -->
+        <mxCell id="54" value="" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;strokeWidth=1.6;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="451" y="132" width="232" height="282" as="geometry"/>
+        </mxCell>
+        <mxCell id="55" value="3. Variant Agent" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=12.8;fontStyle=1;fontColor=#3730A3;" vertex="1" parent="1">
+          <mxGeometry x="460" y="136" width="214" height="20" as="geometry"/>
+        </mxCell>
+
+        <!-- Step 1: Seed Extraction & Alignment -->
+        <mxCell id="56" value="&lt;div style='line-height:1.28;'&gt;&lt;b&gt;(1) Seed Extraction &amp;amp; Alignment&lt;/b&gt;&lt;br/&gt;Extract (&lt;i&gt;S&lt;/i&gt;&lt;sub&gt;vuln&lt;/sub&gt;, &lt;i&gt;S&lt;/i&gt;&lt;sub&gt;fix&lt;/sub&gt;) from &lt;i&gt;spec&lt;/i&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#818CF8;strokeWidth=1.3;align=center;verticalAlign=top;spacingTop=5;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=11.3;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="459" y="160" width="216" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="57" value="Align: &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt;(&lt;i&gt;S&lt;/i&gt;&lt;sub&gt;vuln&lt;/sub&gt;) ≠ ∅ ∧ &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt;(&lt;i&gt;S&lt;/i&gt;&lt;sub&gt;fix&lt;/sub&gt;) = ∅" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.2;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=9.8;fontStyle=1;fontColor=#92400E;" vertex="1" parent="1">
+          <mxGeometry x="465" y="206" width="204" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Step 2: Condition-Driven Strategy Selection -->
+        <mxCell id="59" value="&lt;div style='line-height:1.3;'&gt;&lt;b&gt;(2) Condition-Driven Selection&lt;/b&gt;&lt;br/&gt;&lt;font color='#334155'&gt;Patch / Sink / Source → &lt;i&gt;T&lt;/i&gt;&lt;sub&gt;act&lt;/sub&gt; ⊆ &lt;i&gt;T&lt;/i&gt;&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#818CF8;strokeWidth=1.3;align=center;verticalAlign=middle;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=11.3;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="459" y="254" width="216" height="58" as="geometry"/>
+        </mxCell>
+
+        <!-- Step 3: Catalog-Grounded Generation & Verification -->
+        <mxCell id="61" value="&lt;div style='line-height:1.28;'&gt;&lt;b&gt;(3) Catalog Gen &amp;amp; Verification&lt;/b&gt;&lt;br/&gt;Neutral names + API catalog&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#818CF8;strokeWidth=1.3;align=center;verticalAlign=top;spacingTop=5;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=11.3;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="459" y="328" width="216" height="76" as="geometry"/>
+        </mxCell>
+        <mxCell id="62" value="Compile (javac) + Label Verification" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.2;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10;fontStyle=1;fontColor=#92400E;" vertex="1" parent="1">
+          <mxGeometry x="465" y="373" width="204" height="23" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== STAGE 3 INTERNAL NODES ==================== -->
+        <mxCell id="82" value="&lt;div style='line-height:1.28;'&gt;&lt;font color='#92400E'&gt;&lt;b&gt;Asymmetric Evaluator on &lt;i&gt;V&lt;/i&gt;&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#475569'&gt;Pos: &lt;i&gt;Q&lt;/i&gt;(&lt;i&gt;v&lt;/i&gt;) ≠ ∅ (FN)&lt;br/&gt;Neg: &lt;i&gt;Q&lt;/i&gt;(&lt;i&gt;v&lt;/i&gt;) = ∅ (FP)&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontFamily=Helvetica;fontSize=11.3;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="754" y="90" width="222" height="64" as="geometry"/>
+        </mxCell>
+
+        <!-- HERO BOX: Black-Box Validation Feedback -->
+        <mxCell id="84" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF1F2;strokeColor=#E11D48;strokeWidth=1.8;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="754" y="174" width="222" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="85" value="Validation Feedback" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=11.8;fontStyle=1;fontColor=#9F1239;" vertex="1" parent="1">
+          <mxGeometry x="762" y="180" width="134" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="86" value="No Code" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#DC2626;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10;fontStyle=1;fontColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="910" y="180" width="58" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="87" value="&lt;div style='line-height:1.28;'&gt;Pass counts + &lt;b&gt;⟨&lt;i&gt;S,K,P,B&lt;/i&gt;⟩ attribution&lt;/b&gt;&lt;br/&gt;+ identifier-free scenario&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=11.2;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="758" y="202" width="214" height="36" as="geometry"/>
+        </mxCell>
+
+        <!-- Agent 4: Refinement Agent -->
+        <mxCell id="89" value="&lt;div style='line-height:1.28;'&gt;&lt;font color='#3730A3'&gt;&lt;b&gt;4. Refinement Agent&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#334155'&gt;Revise implicated predicates&lt;br/&gt;in &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;best&lt;/sub&gt; → &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;t&lt;/sub&gt;&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontFamily=Helvetica;fontSize=11.4;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="754" y="264" width="222" height="62" as="geometry"/>
+        </mxCell>
+
+        <!-- Gate 3: Regression & Ranking Guard -->
+        <mxCell id="91" value="&lt;div style='line-height:1.3;'&gt;&lt;font color='#92400E'&gt;&lt;b&gt;Regression &amp;amp; Ranking Guard&lt;/b&gt;&lt;/font&gt;&lt;br/&gt;&lt;font color='#475569'&gt;Eq. (1) + Alert Control + Monotonic &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;best&lt;/sub&gt;&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.6;align=center;verticalAlign=middle;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=11;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="754" y="346" width="222" height="66" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== ALL ARROWS & LABELS (Drawn On Top) ==================== -->
+        <!-- Input -> Analysis Agent -->
+        <mxCell id="13" value="" style="endArrow=classic;endFill=1;endSize=6.5;strokeColor=#475569;strokeWidth=1.8;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="132" y="180" as="sourcePoint"/>
+            <mxPoint x="188" y="128" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="145" y="180"/>
+              <mxPoint x="145" y="128"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Stage 1 Internal Arrows -->
+        <mxCell id="23" value="" style="endArrow=classic;endFill=1;endSize=5.8;strokeColor=#4F46E5;strokeWidth=1.7;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="285" y="162" as="sourcePoint"/>
+            <mxPoint x="285" y="200" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="24" value="&lt;div style='line-height:1.18;'&gt;&lt;i&gt;spec&lt;/i&gt; (Summary&lt;br/&gt;+ Evidence)&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Helvetica;fontSize=10.2;fontStyle=1;fontColor=#3730A3;" vertex="1" parent="1">
+          <mxGeometry x="292" y="167" width="94" height="28" as="geometry"/>
+        </mxCell>
+        <mxCell id="26" value="" style="endArrow=classic;endFill=1;endSize=5.8;strokeColor=#475569;strokeWidth=1.7;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="285" y="268" as="sourcePoint"/>
+            <mxPoint x="285" y="302" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="28" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#D97706;strokeWidth=1.5;dashed=1;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="188" y="335" as="sourcePoint"/>
+            <mxPoint x="188" y="234" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="170" y="335"/>
+              <mxPoint x="170" y="234"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="29" value="Retry" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=0.9;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=9.6;fontStyle=1;fontColor=#B45309;" vertex="1" parent="1">
+          <mxGeometry x="152" y="276" width="38" height="17" as="geometry"/>
+        </mxCell>
+        <mxCell id="31" value="" style="endArrow=classic;endFill=1;endSize=5;strokeColor=#0F766E;strokeWidth=1.6;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="285" y="368" as="sourcePoint"/>
+            <mxPoint x="285" y="384" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Stage 2 Internal Arrows -->
+        <mxCell id="63" value="" style="endArrow=classic;endFill=1;endSize=4.8;strokeColor=#0D9488;strokeWidth=1.4;dashed=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="508" y="122" as="sourcePoint"/>
+            <mxPoint x="508" y="132" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="64" value="" style="endArrow=classic;endFill=1;endSize=4.8;strokeColor=#0D9488;strokeWidth=1.4;dashed=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="627" y="122" as="sourcePoint"/>
+            <mxPoint x="627" y="132" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="58" value="" style="endArrow=classic;endFill=1;endSize=5.2;strokeColor=#4F46E5;strokeWidth=1.5;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="567" y="238" as="sourcePoint"/>
+            <mxPoint x="567" y="254" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="60" value="" style="endArrow=classic;endFill=1;endSize=5.2;strokeColor=#4F46E5;strokeWidth=1.5;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="567" y="312" as="sourcePoint"/>
+            <mxPoint x="567" y="328" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Cross-Stage: If Q0 overfits -> back to Drafting Agent -->
+        <mxCell id="65" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#D97706;strokeWidth=1.5;dashed=1;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="459" y="182" as="sourcePoint"/>
+            <mxPoint x="382" y="220" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="405" y="182"/>
+              <mxPoint x="405" y="220"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="66" value="&lt;div style='line-height:1.12;'&gt;If &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt;&lt;br/&gt;overfits&lt;/div&gt;" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=9.8;fontStyle=1;fontColor=#B45309;" vertex="1" parent="1">
+          <mxGeometry x="386" y="148" width="44" height="26" as="geometry"/>
+        </mxCell>
+
+        <!-- Cross-Stage: Initial Rule Q0 -> Stage 2 Alignment + Bottom Bus to Stage 3 -->
+        <mxCell id="67" value="" style="endArrow=classic;endFill=1;endSize=5.8;strokeColor=#0F766E;strokeWidth=1.8;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="347" y="396" as="sourcePoint"/>
+            <mxPoint x="465" y="218" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="418" y="396"/>
+              <mxPoint x="418" y="218"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="68" value="" style="endArrow=classic;endFill=1;endSize=5.8;strokeColor=#0F766E;strokeWidth=1.8;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="418" y="396" as="sourcePoint"/>
+            <mxPoint x="754" y="138" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="418" y="438"/>
+              <mxPoint x="735" y="438"/>
+              <mxPoint x="735" y="138"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="69" value="Starting rule &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt; (&lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;best&lt;/sub&gt; ← &lt;i&gt;Q&lt;/i&gt;&lt;sub&gt;0&lt;/sub&gt;)" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#F0F9FF;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10.8;fontStyle=1;fontColor=#0F766E;" vertex="1" parent="1">
+          <mxGeometry x="494" y="429" width="176" height="18" as="geometry"/>
+        </mxCell>
+
+        <!-- Cross-Stage: Stage 2 Step 3 -> Frozen V -> Stage 3 Evaluator (Clean 54px Channel) -->
+        <mxCell id="70" value="" style="endArrow=classic;endFill=1;endSize=5.8;strokeColor=#0369A1;strokeWidth=1.9;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="675" y="364" as="sourcePoint"/>
+            <mxPoint x="754" y="108" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="711" y="364"/>
+              <mxPoint x="711" y="108"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="71" value="&lt;div style='line-height:1.15;'&gt;Frozen &lt;i&gt;V&lt;/i&gt;&lt;br/&gt;(Pos/Neg)&lt;/div&gt;" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=1.1;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=9.4;fontStyle=1;fontColor=#0369A1;" vertex="1" parent="1">
+          <mxGeometry x="685" y="220" width="52" height="30" as="geometry"/>
+        </mxCell>
+
+        <!-- Stage 3 Internal Arrows -->
+        <mxCell id="83" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#E11D48;strokeWidth=1.7;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="865" y="154" as="sourcePoint"/>
+            <mxPoint x="865" y="174" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="88" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#4F46E5;strokeWidth=1.7;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="865" y="244" as="sourcePoint"/>
+            <mxPoint x="865" y="264" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="90" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#475569;strokeWidth=1.7;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="865" y="326" as="sourcePoint"/>
+            <mxPoint x="865" y="346" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="92" value="" style="endArrow=classic;endFill=1;endSize=5.5;strokeColor=#0F766E;strokeWidth=1.7;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="976" y="379" as="sourcePoint"/>
+            <mxPoint x="976" y="138" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="991" y="379"/>
+              <mxPoint x="991" y="138"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="93" value="≤ &lt;i&gt;T&lt;/i&gt;&lt;sub&gt;2&lt;/sub&gt;" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#0F766E;strokeWidth=1.0;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=9.8;fontStyle=1;fontColor=#0F766E;" vertex="1" parent="1">
+          <mxGeometry x="975" y="248" width="32" height="19" as="geometry"/>
+        </mxCell>
+
+        <!-- Cross-Stage: Stage 3 -> Output -->
+        <mxCell id="94" value="" style="endArrow=classic;endFill=1;endSize=6.5;strokeColor=#15803D;strokeWidth=2.0;rounded=1;html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="976" y="108" as="sourcePoint"/>
+            <mxPoint x="1050" y="210" as="targetPoint"/>
+            <Array as="points">
+              <mxPoint x="1032" y="108"/>
+              <mxPoint x="1032" y="210"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="95" value="All Pass / &lt;i&gt;T&lt;/i&gt;&lt;sub&gt;2&lt;/sub&gt;" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10;fontStyle=1;fontColor=#15803D;" vertex="1" parent="1">
+          <mxGeometry x="1014" y="84" width="68" height="17" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== COMPACT BOTTOM LEGEND ==================== -->
+        <mxCell id="110" value="" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="256" y="464" width="18" height="14" as="geometry"/>
+        </mxCell>
+        <mxCell id="111" value="LLM Agent (1–4)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="278" y="462" width="110" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="112" value="" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="404" y="464" width="18" height="14" as="geometry"/>
+        </mxCell>
+        <mxCell id="113" value="Deterministic Check / Gate" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="426" y="462" width="166" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="114" value="" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFF1F2;strokeColor=#E11D48;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="608" y="464" width="18" height="14" as="geometry"/>
+        </mxCell>
+        <mxCell id="115" value="Black-Box Feedback (No Variant Code)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="630" y="462" width="234" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="116" value="" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="878" y="464" width="18" height="14" as="geometry"/>
+        </mxCell>
+        <mxCell id="117" value="External Knowledge" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="900" y="462" width="130" height="18" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
