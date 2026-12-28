@@ -5,11 +5,22 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from autoql.query_agent.tools import EvidenceAstContext, RetrievalContext
+from autoql.query_agent.tools import (
+    EvidenceAstContext,
+    JAVA_DOC_COLLECTIONS,
+    JAVA_DOC_GROUPS,
+    RetrievalContext,
+)
 from autoql.runtime import Limits
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_java_doc_groups_exclude_local_queries(self):
+        self.assertNotIn('java_codeql_local_queries', JAVA_DOC_COLLECTIONS)
+        grouped = [name for names, _, _ in JAVA_DOC_GROUPS for name in names]
+        self.assertNotIn('java_codeql_local_queries', grouped)
+        self.assertIn('java_codeql_stdlib', grouped)
+
     def test_default_java_group_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             expected = [
@@ -105,6 +116,17 @@ class RetrievalTests(unittest.TestCase):
             self.assertIn(
                 'Available evidence IDs: E1, E2',
                 ast_tool.invoke({'evidence_ids': ['E9']}))
+
+            # Fresh EvidenceAstContext on the same run dir reuses on-disk AST files without re-extracting
+            resumed_ctx = EvidenceAstContext(
+                SimpleNamespace(output_dir=str(output)),
+                {'evidence': [{
+                    'id': 'E1', 'revision': 'buggy', 'file': 'A.java',
+                    'start_line': 1, 'end_line': 2, 'code': 'unsafe();\n',
+                }]},
+                Limits(),
+                extractor=lambda *a, **kw: (_ for _ in ()).throw(AssertionError('should use disk cache')))
+            self.assertIn('[Method] unsafe', resumed_ctx.get('E1'))
 
     def test_evidence_ast_tool_reports_database_failure(self):
         def extractor(*args, **kwargs):

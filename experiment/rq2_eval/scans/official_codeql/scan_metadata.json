@@ -1,0 +1,18 @@
+{
+  "method": "official_codeql",
+  "scanned_at_utc": "2026-12-28T10:58:54Z",
+  "codeql_bin": "/opt/codeql-bundle-2.23.3/codeql",
+  "timeout_sec": 300,
+  "sample_cap": 50,
+  "tasks_total": 12,
+  "tasks_ok": 12,
+  "total_raw_alerts": 20,
+  "total_dedup_locations": 14,
+  "total_sampled_for_audit": 14,
+  "audited_sampled": 14,
+  "confirmed_vulns": 1,
+  "new_vulns": 1,
+  "summary_csv": "/root/code_check/experiment/rq2_eval/scans/official_codeql/scan_summary.csv",
+  "audit_csv": "/root/code_check/experiment/rq2_eval/scans/official_codeql/alerts_for_audit.csv",
+  "audit_md": "/root/code_check/experiment/rq2_eval/scans/official_codeql/audit_report.md"
+}

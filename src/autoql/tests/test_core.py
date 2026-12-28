@@ -5,6 +5,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from autoql.analysis_agent.evidence_registry import EvidenceRegistry
 from autoql.query_agent.evaluator import location_points, enclosing, normalize_uri, Evaluator
@@ -185,6 +186,24 @@ class EvaluationTests(unittest.TestCase):
         self.assertFalse(_target_deleted_in_patch(target, set(range(152, 195))))
         # Only a tiny slice deleted -> conservatively false
         self.assertFalse(_target_deleted_in_patch(target, {151, 152, 153}))
+
+    def test_deleted_anonymous_override_ignores_unrelated_same_name_methods(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'fix_info.csv').write_text(
+                'cve_id,file,class,method\ncase,Outer.java,Outer,check\n'
+            )
+            task = SimpleNamespace(dataset_dir=tmp, cve_id='case', repo_path=tmp,
+                                   buggy_commit='old', fix_commit='new')
+            override = {'file': 'Outer.java', 'class_name': '', 'top_level_class': 'Outer',
+                        'method': 'check', 'signature': 'check()', 'start_line': 10, 'end_line': 12}
+            unrelated = {**override, 'file': 'Other.java', 'top_level_class': 'Other'}
+            same_file = {**unrelated, 'file': 'Outer.java'}
+            with patch('autoql.task_loader.git', return_value='@@ -10,3 +9,0 @@\n'):
+                evaluator = Evaluator(task, [override], [unrelated])
+                self.assertEqual(evaluator.deleted, [override])
+                self.assertFalse(evaluator.mapping_unknown)
+                evaluator = Evaluator(task, [override], [same_file])
+                self.assertTrue(evaluator.mapping_unknown)
 
     def test_enclosing_handles_synthetic_initializers_and_nested_lambdas(self):
         # 1. <clinit> + <obinit> on top-level class declaration line -> None (no crash)

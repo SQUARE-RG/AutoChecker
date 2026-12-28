@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from autoql.runtime import Limits, write_json
+from autoql.timing import timing_span
 
 from .schemas import (
     STATUS_ANCHOR_ALIGNED,
@@ -158,24 +159,26 @@ class VariantGenerationGate:
             if suite_lock is None:
                 if self.variant_suite_builder is None:
                     raise RuntimeError('variant_suite_builder is required when variant_suite_lock does not exist')
-                suite_lock = self.variant_suite_builder(seed_lock)
-                suite_lock = {
-                    'locked': True,
-                    'seed_version': seed_lock['seed_version'],
-                    'locked_at': datetime.now(timezone.utc).isoformat(),
-                    **suite_lock,
-                }
-                write_json(self.suite_lock_path, suite_lock)
+                with timing_span('stage2.variant_build', 'step', candidate=candidate):
+                    suite_lock = self.variant_suite_builder(seed_lock)
+                    suite_lock = {
+                        'locked': True,
+                        'seed_version': seed_lock['seed_version'],
+                        'locked_at': datetime.now(timezone.utc).isoformat(),
+                        **suite_lock,
+                    }
+                    write_json(self.suite_lock_path, suite_lock)
 
             eval_res: dict[str, Any] = {}
             if self.variant_suite_evaluator is not None:
-                eval_res = self.variant_suite_evaluator(
-                    candidate=candidate,
-                    query_path=query_path,
-                    query_code=query_code,
-                    suite_lock=suite_lock,
-                    seed_lock=seed_lock,
-                ) or {}
+                with timing_span('stage3.variant_eval', 'step', candidate=candidate):
+                    eval_res = self.variant_suite_evaluator(
+                        candidate=candidate,
+                        query_path=query_path,
+                        query_code=query_code,
+                        suite_lock=suite_lock,
+                        seed_lock=seed_lock,
+                    ) or {}
 
             passed_variants = int(eval_res.get('passed_variants', 0))
             total_applicable = int(eval_res.get('total_applicable_variants', 0))
@@ -396,13 +399,14 @@ class VariantGenerationGate:
                     'repair_feedback': '',
                 }
 
-            alignment = self.verifier.verify(
-                query_path=query_path,
-                seed_bundle=locked_bundle,
-                original_evaluation=original_evaluation,
-                attempt_label=candidate,
-                seed_missing_items=locked_missing,
-            )
+            with timing_span('stage3.seed_eval', 'step', candidate=candidate):
+                alignment = self.verifier.verify(
+                    query_path=query_path,
+                    seed_bundle=locked_bundle,
+                    original_evaluation=original_evaluation,
+                    attempt_label=candidate,
+                    seed_missing_items=locked_missing,
+                )
             alignment['reused_locked_seed'] = True
             alignment['locked_seed_version'] = existing_lock['seed_version']
 
@@ -500,7 +504,8 @@ class VariantGenerationGate:
             and seed_bundle.build_status != STATUS_SEED_BUILD_FAILED
             and self.seed_builder is not None
         ):
-            seed_bundle, seed_missing = self.seed_builder()
+            with timing_span('stage2.seed_build', 'step', candidate=candidate):
+                seed_bundle, seed_missing = self.seed_builder()
 
         regen_count = 0
         regen_history: list[dict[str, Any]] = []
@@ -509,13 +514,14 @@ class VariantGenerationGate:
         route_query_feedback = ''
         last_route_verdict: str | None = None
 
-        alignment = self.verifier.verify(
-            query_path=query_path,
-            seed_bundle=seed_bundle,
-            original_evaluation=original_evaluation,
-            attempt_label=candidate,
-            seed_missing_items=seed_missing,
-        )
+        with timing_span('stage2.seed_align_check', 'step', candidate=candidate):
+            alignment = self.verifier.verify(
+                query_path=query_path,
+                seed_bundle=seed_bundle,
+                original_evaluation=original_evaluation,
+                attempt_label=candidate,
+                seed_missing_items=seed_missing,
+            )
 
         if self.alignment_router is not None:
             # Bidirectional Router loop (REGEN_SEED vs REPAIR_QUERY vs UNDETERMINED)
@@ -524,14 +530,15 @@ class VariantGenerationGate:
                 and self._total_router_rounds < self.limits.router_max_rounds
             ):
                 self._total_router_rounds += 1
-                decision = self.alignment_router(
-                    candidate=candidate,
-                    round_index=self._total_router_rounds,
-                    query_code=query_code,
-                    alignment=alignment,
-                    seed_buggy_src=seed_bundle.seed_buggy_src,
-                    seed_fixed_src=seed_bundle.seed_fixed_src,
-                )
+                with timing_span('stage2.router', 'step', candidate=candidate, round=self._total_router_rounds):
+                    decision = self.alignment_router(
+                        candidate=candidate,
+                        round_index=self._total_router_rounds,
+                        query_code=query_code,
+                        alignment=alignment,
+                        seed_buggy_src=seed_bundle.seed_buggy_src,
+                        seed_fixed_src=seed_bundle.seed_fixed_src,
+                    )
                 verdict = str(decision.get('verdict') or 'UNDETERMINED')
                 last_route_verdict = verdict
                 router_history.append({
@@ -565,18 +572,20 @@ class VariantGenerationGate:
                         'router_round': self._total_router_rounds,
                         'prompt': prompt,
                     })
-                    seed_bundle, seed_missing = self.seed_regenerator(
-                        regen_index=self._total_seed_regens,
-                        prompt=prompt,
-                        prior_alignment=alignment,
-                    )
-                    alignment = self.verifier.verify(
-                        query_path=query_path,
-                        seed_bundle=seed_bundle,
-                        original_evaluation=original_evaluation,
-                        attempt_label=f'{candidate}-regen-{self._total_seed_regens}',
-                        seed_missing_items=seed_missing,
-                    )
+                    with timing_span('stage2.seed_regen', 'step', candidate=candidate, regen=self._total_seed_regens):
+                        seed_bundle, seed_missing = self.seed_regenerator(
+                            regen_index=self._total_seed_regens,
+                            prompt=prompt,
+                            prior_alignment=alignment,
+                        )
+                    with timing_span('stage2.seed_align_check', 'step', candidate=candidate, regen=self._total_seed_regens):
+                        alignment = self.verifier.verify(
+                            query_path=query_path,
+                            seed_bundle=seed_bundle,
+                            original_evaluation=original_evaluation,
+                            attempt_label=f'{candidate}-regen-{self._total_seed_regens}',
+                            seed_missing_items=seed_missing,
+                        )
                     if alignment['status'] == STATUS_SEED_BUILD_FAILED:
                         break
                 elif verdict == 'REPAIR_QUERY':
@@ -607,18 +616,20 @@ class VariantGenerationGate:
                     'prior_misalignment_reason': alignment.get('misalignment_reason'),
                     'prompt': prompt,
                 })
-                seed_bundle, seed_missing = self.seed_regenerator(
-                    regen_index=regen_count,
-                    prompt=prompt,
-                    prior_alignment=alignment,
-                )
-                alignment = self.verifier.verify(
-                    query_path=query_path,
-                    seed_bundle=seed_bundle,
-                    original_evaluation=original_evaluation,
-                    attempt_label=f'{candidate}-regen-{regen_count}',
-                    seed_missing_items=seed_missing,
-                )
+                with timing_span('stage2.seed_regen', 'step', candidate=candidate, regen=regen_count):
+                    seed_bundle, seed_missing = self.seed_regenerator(
+                        regen_index=regen_count,
+                        prompt=prompt,
+                        prior_alignment=alignment,
+                    )
+                with timing_span('stage2.seed_align_check', 'step', candidate=candidate, regen=regen_count):
+                    alignment = self.verifier.verify(
+                        query_path=query_path,
+                        seed_bundle=seed_bundle,
+                        original_evaluation=original_evaluation,
+                        attempt_label=f'{candidate}-regen-{regen_count}',
+                        seed_missing_items=seed_missing,
+                    )
                 if alignment['status'] == STATUS_SEED_BUILD_FAILED:
                     break
 

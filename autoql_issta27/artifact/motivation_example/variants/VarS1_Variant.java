@@ -15,7 +15,7 @@ import java.util.jar.JarFile;
 /**
  * Archive unpacking helper.
  */
-public class VarVS1_Variant {
+public class VarS1_Variant {
 
 	private static final int CHUNK = 1024 * 8;
 

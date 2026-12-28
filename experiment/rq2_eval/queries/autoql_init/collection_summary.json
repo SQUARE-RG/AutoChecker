@@ -1,0 +1,26 @@
+{
+  "method": "autoql_init",
+  "collected_at_utc": "2026-12-28T09:14:04Z",
+  "batch_dirs": [
+    "/root/code_check/autoql_runs/batch-20261223-042413"
+  ],
+  "commits_csv": "/root/code_check/autoql_data/rq2_latest_commits.csv",
+  "pack_dir": "/root/code_check/experiment/rq2_eval/queries/autoql_init",
+  "manifest_path": "/root/code_check/experiment/rq2_eval/queries/autoql_init/manifest.csv",
+  "total_inspected": 14,
+  "collected_count": 12,
+  "unique_repos": 12,
+  "skipped_count": 2,
+  "skipped": [
+    {
+      "cve_id": "CVE-2016-9177",
+      "run_dir": "/root/code_check/autoql_runs/batch-20261223-042413/runs/004-CVE-2016-9177",
+      "reason": "not verified (final_status='budget_exhausted', evaluation.verified=False)"
+    },
+    {
+      "cve_id": "CVE-2016-10006",
+      "run_dir": "/root/code_check/autoql_runs/batch-20261223-042413/runs/005-CVE-2016-10006",
+      "reason": "not verified (final_status='infrastructure_error', evaluation.verified=False)"
+    }
+  ]
+}

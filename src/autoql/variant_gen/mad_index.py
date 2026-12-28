@@ -49,7 +49,7 @@ _JAVA_LANG_TYPES: frozenset[str] = frozenset({
 })
 
 # Domain-specific artifact sources whose semantics are tied to a specific carrier/object
-# (V-S1 must stay within the same carrier family, never replacing with generic HTTP inputs).
+# (S1 must stay within the same carrier family, never replacing with generic HTTP inputs).
 # NOTE: Do NOT list bare `IOException`/`Exception` because almost every Java I/O method declares `throws IOException`.
 DOMAIN_ARTIFACT_SOURCE_HINTS: dict[str, tuple[str, ...]] = {
     'archive_entry': ('ZipEntry', 'JarEntry', 'ArchiveEntry', 'ZipArchiveEntry', 'TarArchiveEntry'),
@@ -72,7 +72,6 @@ _SECONDARY_SINK_KINDS: frozenset[str] = frozenset({
     'create-file',
     'read-file',
     'write-file',
-    'response-splitting',
 })
 
 # Low-priority metadata/provider lookup methods that should rank behind actual I/O or execution sinks
@@ -82,7 +81,7 @@ _LOW_PRIORITY_SINK_METHODS: frozenset[str] = frozenset({
     'getFileSystem', 'getResource', 'getResourceAsStream',
 })
 
-# JDK classes that are `final` or have private constructors and therefore CANNOT be subclassed for V-K1b
+# JDK classes that are `final` or have private constructors and therefore CANNOT be subclassed for K2
 _NON_SUBCLASSABLE_JDK_TYPES: frozenset[tuple[str, str]] = frozenset({
     ('java.lang', 'String'),
     ('java.lang', 'ProcessBuilder'),
@@ -380,6 +379,9 @@ def extract_java_api_references(src_root: Path | str) -> dict[str, Any]:
         if any(re.search(rf'\b{re.escape(mk)}\b', all_text) or ('.' in mk and mk in all_text) for mk in markers):
             domain_hints.append(tag)
 
+    # Capture referenced UpperCamelCase type identifiers (e.g. parameter/field types under wildcard imports)
+    referenced_types = sorted(set(re.findall(r'\b([A-Z][A-Za-z0-9_]*)\b', all_text)))
+
     return {
         'exact_types': all_exact,
         'wildcard_pkgs': all_wildcards,
@@ -388,6 +390,7 @@ def extract_java_api_references(src_root: Path | str) -> dict[str, Any]:
         'constructors': constructors,
         'method_names': sorted(method_names),
         'qualified_calls': sorted(qualified_calls),
+        'referenced_types': referenced_types,
         'domain_source_hints': domain_hints,
         'all_text_length': len(all_text),
     }
@@ -404,6 +407,7 @@ def lookup_mad_kind(
     method_names = set(api_refs.get('method_names') or [])
     qualified_calls = {(q, m) for q, m in (api_refs.get('qualified_calls') or [])}
     simple_to_pkgs = api_refs.get('simple_to_pkgs') or {}
+    referenced_types = set(api_refs.get('referenced_types') or [])
 
     def _type_in_scope(pkg: str, typ: str) -> bool:
         base_type = typ.split('$', 1)[0]
@@ -412,7 +416,7 @@ def lookup_mad_kind(
         if pkg in wildcard_set:
             if base_type in constructors or any(q == base_type for q, _ in qualified_calls):
                 return True
-            if pkg != 'java.lang' and base_type in simple_to_pkgs:
+            if pkg != 'java.lang' and (base_type in simple_to_pkgs or base_type in referenced_types):
                 return True
         return False
 
@@ -448,26 +452,47 @@ def lookup_mad_kind(
     src_matches = _match_table(mad_index.get('source_models') or [])
     sink_matches = _match_table(mad_index.get('sink_models') or [])
 
-    def _rank_kinds(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _rank_kinds(matches: list[dict[str, Any]], *, is_sink: bool = False) -> list[dict[str, Any]]:
         distinct_methods: dict[str, set[tuple[str, str, str]]] = {}
+        high_signal_methods: dict[str, set[tuple[str, str, str]]] = {}
         examples: dict[str, list[str]] = {}
-        for m in matches:
+        # Order high-signal methods first so examples showcase real sinks/sources rather than metadata checks
+        ordered_matches = (
+            sorted(matches, key=lambda m: (1 if m['method'] in _LOW_PRIORITY_SINK_METHODS else 0, m['pkg'], m['type'], m['method']))
+            if is_sink
+            else matches
+        )
+        for m in ordered_matches:
             k = m['kind']
-            distinct_methods.setdefault(k, set()).add((m['pkg'], m['type'], m['method']))
+            mtuple = (m['pkg'], m['type'], m['method'])
+            distinct_methods.setdefault(k, set()).add(mtuple)
+            if not is_sink or m['method'] not in _LOW_PRIORITY_SINK_METHODS:
+                high_signal_methods.setdefault(k, set()).add(mtuple)
             sig_label = f"{m['pkg']}.{m['type']}#{m['method']}{m['sig']} [{m['slot']}]"
             bucket = examples.setdefault(k, [])
             if len(bucket) < 5 and sig_label not in bucket:
                 bucket.append(sig_label)
         return [
-            {'kind': k, 'match_count': len(ms), 'matched_apis': examples[k]}
+            {
+                'kind': k,
+                'match_count': len(ms),
+                'high_signal_match_count': len(high_signal_methods.get(k, ())),
+                'matched_apis': examples[k],
+            }
             for k, ms in sorted(
                 distinct_methods.items(),
-                key=lambda kv: (1 if kv[0] in _SECONDARY_SINK_KINDS else 0, -len(kv[1]), kv[0]),
+                key=lambda kv: (
+                    1 if (is_sink and kv[0] in _SECONDARY_SINK_KINDS) else 0,
+                    0 if len(high_signal_methods.get(kv[0], ())) > 0 else 1,
+                    -len(high_signal_methods.get(kv[0], ())),
+                    -len(kv[1]),
+                    kv[0],
+                ),
             )
         ]
 
-    ranked_src = _rank_kinds(src_matches)
-    ranked_sink = _rank_kinds(sink_matches)
+    ranked_src = _rank_kinds(src_matches, is_sink=False)
+    ranked_sink = _rank_kinds(sink_matches, is_sink=True)
 
     return {
         'detected_source_kind': ranked_src[0]['kind'] if ranked_src else None,
@@ -497,9 +522,9 @@ def find_compatible_mad_candidates(
     """Return JDK/local-jar compilable MaD API candidates for a given kind and variation mode.
 
     Modes:
-    - `sibling_overload`: same (orig_pkg, orig_type), same kind, different method/sig/slot (V-K1a)
-    - `subtype_capable`: `subtypes == True`, same kind (V-K1b)
-    - `cross_library`: different package (or different type), same kind, JDK-first then compatible .m2 jars (V-K2 / V-S1)
+    - `sibling_overload`: same (orig_pkg, orig_type), same kind, different method/sig/slot (K1)
+    - `subtype_capable`: `subtypes == True`, same kind (K2)
+    - `cross_library`: different package (or different type), same kind, JDK-first then compatible .m2 jars (K3 / S1)
     """
     rows = (
         mad_index.get('source_models')
@@ -625,30 +650,107 @@ def build_mad_hints_for_seed(
 
     sink_kind = lookup['detected_sink_kind']
     source_kind = lookup['detected_source_kind']
+    ranked_sink_cands = lookup.get('sink_kind_candidates') or []
+    # Expose up to top-3 primary (or matched) sink kinds so StrategyPlanner can pick the true vulnerability
+    # sink kind instead of being locked to a single static guess when multiple APIs appear in the seed.
+    top_sink_kinds: list[str] = []
+    has_primary_sink = any(
+        entry.get('kind') and entry.get('kind') not in _SECONDARY_SINK_KINDS
+        for entry in ranked_sink_cands
+    )
+    for entry in ranked_sink_cands:
+        k = entry.get('kind')
+        if not k or k in top_sink_kinds:
+            continue
+        if len(top_sink_kinds) >= 3:
+            break
+        # Include secondary kinds only if we haven't found any primary kind yet
+        if k in _SECONDARY_SINK_KINDS and has_primary_sink:
+            continue
+        top_sink_kinds.append(k)
+    if sink_kind and sink_kind not in top_sink_kinds:
+        top_sink_kinds.insert(0, sink_kind)
+        top_sink_kinds = top_sink_kinds[:3]
+
     raw_domain_hints = list(api_refs.get('domain_source_hints') or [])
     # `credential` (password/apiKey) is a domain-specific source ONLY for sensitive-data exposure/logging,
     # NOT when flowing into a generic injection sink (e.g., command-injection, sql-injection, SSRF).
-    if sink_kind in GENERIC_INJECTION_SINK_KINDS:
+    has_generic_injection_sink = any(k in GENERIC_INJECTION_SINK_KINDS for k in top_sink_kinds)
+    if has_generic_injection_sink:
         domain_hints = [h for h in raw_domain_hints if h != 'credential']
     else:
         domain_hints = raw_domain_hints
 
-    # Determine primary matched sink (pkg, type, method) matching sink_kind, preferring real I/O sinks over metadata checks
-    same_kind_sinks = [m for m in (lookup.get('sink_matches') or []) if m.get('kind') == sink_kind]
-    ranked_primary_sinks = sorted(
-        same_kind_sinks or (lookup.get('sink_matches') or []),
-        key=lambda m: (
-            1 if m.get('method') in _LOW_PRIORITY_SINK_METHODS else 0,
-            0 if (sink_kind == 'path-injection' and m.get('method') in _HIGH_PRIORITY_PATH_SINK_METHODS) else 1,
-            m.get('pkg', ''),
-            m.get('type', ''),
-            m.get('method', ''),
-        ),
-    )
-    first_sink = ranked_primary_sinks[0] if ranked_primary_sinks else None
-    orig_sink_pkg = first_sink['pkg'] if first_sink else ''
-    orig_sink_type = first_sink['type'] if first_sink else ''
-    orig_sink_method = first_sink['method'] if first_sink else ''
+    def _primary_sink_for_kind(k_name: str) -> dict[str, Any] | None:
+        same_kind = [m for m in (lookup.get('sink_matches') or []) if m.get('kind') == k_name]
+        if not same_kind:
+            return None
+        ranked = sorted(
+            same_kind,
+            key=lambda m: (
+                1 if m.get('method') in _LOW_PRIORITY_SINK_METHODS else 0,
+                0 if (k_name == 'path-injection' and m.get('method') in _HIGH_PRIORITY_PATH_SINK_METHODS) else 1,
+                m.get('pkg', ''),
+                m.get('type', ''),
+                m.get('method', ''),
+            ),
+        )
+        return ranked[0]
+
+    def _build_sink_candidates_for_kind(
+        k_name: str,
+        *,
+        k1_limit: int = 8,
+        k2_limit: int = 6,
+        k3_limit: int = 10,
+    ) -> dict[str, list[dict[str, Any]]]:
+        primary = _primary_sink_for_kind(k_name)
+        o_pkg = primary['pkg'] if primary else ''
+        o_type = primary['type'] if primary else ''
+        o_meth = primary['method'] if primary else ''
+        k1_cands: list[dict[str, Any]] = []
+        if o_pkg and o_type:
+            k1_cands = find_compatible_mad_candidates(
+                'sinkModel',
+                k_name,
+                mad_index=index,
+                target_jdk_major=target_jdk,
+                jar_index=jar_index,
+                jar_majors=jar_majors,
+                preferred_tokens=preferred_tokens,
+                mode='sibling_overload',
+                orig_pkg=o_pkg,
+                orig_type=o_type,
+                orig_method=o_meth,
+                limit=k1_limit,
+            )
+        k2_cands = find_compatible_mad_candidates(
+            'sinkModel',
+            k_name,
+            mad_index=index,
+            target_jdk_major=target_jdk,
+            jar_index=jar_index,
+            jar_majors=jar_majors,
+            preferred_tokens=preferred_tokens,
+            mode='subtype_capable',
+            orig_pkg=o_pkg,
+            orig_type=o_type,
+            limit=k2_limit,
+        )
+        k3_cands = find_compatible_mad_candidates(
+            'sinkModel',
+            k_name,
+            mad_index=index,
+            target_jdk_major=target_jdk,
+            jar_index=jar_index,
+            jar_majors=jar_majors,
+            preferred_tokens=preferred_tokens,
+            mode='cross_library',
+            orig_pkg=o_pkg,
+            orig_type=o_type,
+            limit=k3_limit,
+        )
+        return {'K1': k1_cands, 'K2': k2_cands, 'K3': k3_cands}
 
     first_src = (lookup.get('source_matches') or [None])[0]
     orig_src_pkg = first_src['pkg'] if first_src else ''
@@ -660,14 +762,14 @@ def build_mad_hints_for_seed(
         not is_domain_artifact_source
         and (
             source_kind in ('remote', 'environment', 'file')
-            or (sink_kind in GENERIC_INJECTION_SINK_KINDS)
+            or has_generic_injection_sink
         )
     )
 
-    v_s1_candidates: list[dict[str, Any]] = []
+    s1_candidates: list[dict[str, Any]] = []
     if allow_generic_source_swap:
         src_lookup_kind = source_kind or 'remote'
-        v_s1_candidates = find_compatible_mad_candidates(
+        s1_candidates = find_compatible_mad_candidates(
             'sourceModel',
             src_lookup_kind,
             mad_index=index,
@@ -681,56 +783,37 @@ def build_mad_hints_for_seed(
             limit=8,
         )
 
-    v_k1a_candidates: list[dict[str, Any]] = []
-    v_k1b_candidates: list[dict[str, Any]] = []
-    v_k2_candidates: list[dict[str, Any]] = []
-    if sink_kind:
-        if orig_sink_pkg and orig_sink_type:
-            v_k1a_candidates = find_compatible_mad_candidates(
-                'sinkModel',
-                sink_kind,
-                mad_index=index,
-                target_jdk_major=target_jdk,
-                jar_index=jar_index,
-                jar_majors=jar_majors,
-                preferred_tokens=preferred_tokens,
-                mode='sibling_overload',
-                orig_pkg=orig_sink_pkg,
-                orig_type=orig_sink_type,
-                orig_method=orig_sink_method,
-                limit=8,
+    compatible_by_sink_kind: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for idx_k, k_name in enumerate(top_sink_kinds):
+        if idx_k == 0:
+            compatible_by_sink_kind[k_name] = _build_sink_candidates_for_kind(
+                k_name, k1_limit=8, k2_limit=6, k3_limit=10,
             )
-        v_k1b_candidates = find_compatible_mad_candidates(
-            'sinkModel',
-            sink_kind,
-            mad_index=index,
-            target_jdk_major=target_jdk,
-            jar_index=jar_index,
-            jar_majors=jar_majors,
-            preferred_tokens=preferred_tokens,
-            mode='subtype_capable',
-            orig_pkg=orig_sink_pkg,
-            orig_type=orig_sink_type,
-            limit=6,
-        )
-        v_k2_candidates = find_compatible_mad_candidates(
-            'sinkModel',
-            sink_kind,
-            mad_index=index,
-            target_jdk_major=target_jdk,
-            jar_index=jar_index,
-            jar_majors=jar_majors,
-            preferred_tokens=preferred_tokens,
-            mode='cross_library',
-            orig_pkg=orig_sink_pkg,
-            orig_type=orig_sink_type,
-            limit=10,
-        )
+        else:
+            compatible_by_sink_kind[k_name] = _build_sink_candidates_for_kind(
+                k_name, k1_limit=5, k2_limit=4, k3_limit=6,
+            )
+
+    primary_sink_bucket = compatible_by_sink_kind.get(sink_kind) if sink_kind else None
+    k1_candidates = (primary_sink_bucket or {}).get('K1') or []
+    k2_candidates = (primary_sink_bucket or {}).get('K2') or []
+    k3_candidates = (primary_sink_bucket or {}).get('K3') or []
+
+    # Collect representative matched sink APIs across top detected sink kinds (prioritizing high-signal APIs)
+    matched_sink_apis: list[str] = []
+    seen_sink_labels: set[str] = set()
+    for entry in ranked_sink_cands[:3]:
+        for lbl in entry.get('matched_apis') or []:
+            full_lbl = f"{lbl} ({entry['kind']})"
+            if full_lbl not in seen_sink_labels and len(matched_sink_apis) < 10:
+                seen_sink_labels.add(full_lbl)
+                matched_sink_apis.append(full_lbl)
 
     return {
         'target_jdk_major': target_jdk,
         'detected_source_kind': source_kind,
         'detected_sink_kind': sink_kind,
+        'detected_sink_kinds': top_sink_kinds,
         'domain_source_hints': domain_hints,
         'source_semantics_class': (
             'domain_artifact_source' if is_domain_artifact_source else (
@@ -742,16 +825,14 @@ def build_mad_hints_for_seed(
             f"{m['pkg']}.{m['type']}#{m['method']}{m['sig']} [{m['slot']}] ({m['kind']})"
             for m in (lookup.get('source_matches') or [])[:6]
         ],
-        'matched_sink_apis': [
-            f"{m['pkg']}.{m['type']}#{m['method']}{m['sig']} [{m['slot']}] ({m['kind']})"
-            for m in (lookup.get('sink_matches') or [])[:8]
-        ],
+        'matched_sink_apis': matched_sink_apis,
         'compatible_candidates': {
-            'V-S1': v_s1_candidates,
-            'V-K1a': v_k1a_candidates,
-            'V-K1b': v_k1b_candidates,
-            'V-K2': v_k2_candidates,
+            'S1': s1_candidates,
+            'K1': k1_candidates,
+            'K2': k2_candidates,
+            'K3': k3_candidates,
         },
+        'compatible_candidates_by_sink_kind': compatible_by_sink_kind,
     }
 
 

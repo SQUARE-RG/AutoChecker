@@ -125,6 +125,7 @@ def _resolve_q0_source(
         'spec_path': spec_path,
         'analysis_context_path': q0_dir / 'analysis_context.json',
         'retrieval_cache_path': q0_dir / 'retrieval_cache.json',
+        'evidence_ast_dir': q0_dir / 'evidence_ast',
     }
 
 
@@ -316,6 +317,12 @@ def main():
                     shutil.copy2(q0_info['analysis_context_path'], context_path)
                 if q0_info['retrieval_cache_path'].is_file():
                     shutil.copy2(q0_info['retrieval_cache_path'], output / 'retrieval_cache.json')
+                if q0_info['evidence_ast_dir'].is_dir():
+                    shutil.copytree(
+                        q0_info['evidence_ast_dir'],
+                        output / 'evidence_ast',
+                        dirs_exist_ok=True,
+                    )
                 analysis = None
             else:
                 if args.resume and context_path.exists():

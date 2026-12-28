@@ -1,6 +1,6 @@
 # batch_04 Ground Truth 修订记录
 
-对照本地 Git 提交和 Java 语法树，把保留标注的类和方法范围统一为修复版声明的起止行，包括注解和结束花括号。签名以修复版为准。保留 CVE-2022-46907 的六个子提交作为来源，六个源码文件均与最终修复提交逐个比对一致。
+对照本地 Git 提交和 Java 语法树，类和方法的范围以标注提交中的声明为准，包括注解和结束花括号。双侧存在的方法以修复版为准，仅漏洞版存在的方法使用漏洞版提交。保留 CVE-2022-46907 的六个子提交作为来源，六个源码文件均与最终修复提交逐个比对一致。
 
 | CVE | 调整和依据 |
 |---|---|
@@ -19,7 +19,7 @@
 | CVE-2025-52888 | 合并重复的 `parseRootElement` 并保留已有完成标记。 |
 | CVE-2023-37460 | 将 `extractFile` 最后一项参数类型改为 `FileMapper[]`。 |
 
-当前 Evaluator 仍按文件、类和方法名匹配。CSV 中完整的重载签名用于标注审计，评分时同名重载仍可能被一起计入。以上核对使用本地源码结构。真实 CodeQL 提取覆盖需在建库后验证。
+Evaluator 默认按文件、类和方法名匹配。同名重载会一起计入。需要精确限定重载时，可以在 `signature` 中填写带有 `codeql:` 前缀的 CodeQL 结构表签名。
 
 ## 按漏洞版传播链复核
 
@@ -29,9 +29,21 @@
 |---|---|
 | CVE-2025-22227 | 保留 `H2Codec.initChannel` 和 `HttpClientConfig.addStreamHandlers`。补上漏洞版已存在的 `HttpClientOperations.onOutboundComplete` 和 `beforeMarkSentHeaders`，它们分别承担发送完成时的状态判断和重定向请求的请求头处理。普通连接池流的 `DisposableAcquire.operationComplete` 在补丁中只因签名新增参数而传入 false，移出评分。修复版新增的 `copyState` 作为补丁证据。 |
 | CVE-2025-3910 | 在 `executionActions` 之外补上 `executeAction` 和 `getApplicableRequiredActionsSorted`。补丁分别调整忽略分支的必需操作处理，以及必需操作与应用发起操作的排序。 |
-| CVE-2018-1260 | 漏洞版的 `SpelView.render` 属于核心链条。修复删除该类。采用当前结构模拟时，直接加入评分会产生未解析映射，暂在文档保留该位置。 |
+| CVE-2018-1260 | 漏洞版的 `SpelView.render` 属于核心链条。修复删除该类。标注指向漏洞版提交，Evaluator 用 Git 删除证据确认目标已移除。 |
 | CVE-2023-33246 | 5.x 补丁覆盖的控制器更新路径仍有证据，但两侧方法名不同。当前 CSV 的同名匹配只能评分其余两个组件的保留方法。 |
 | CVE-2024-23673 | `isPathAllowed` 是路径检查的上下文。补丁修改的是调用侧的验证顺序和条件，保留已有的调用侧目标。 |
-| CVE-2023-33962 | 保留两个实际涉及转义的重载。Evaluator 仍按方法名展开，评分覆盖范围会宽于这两个签名。 |
+| CVE-2023-33962 | 保留两个实际涉及转义的重载，使用 CodeQL 签名限定评分范围。 |
 
-批次的 29 个 CVE 共 72 条评分标注。用双侧 Java 语法树提取的方法结构运行当前 Evaluator，29 个 CVE 均能映射。该结果验证的是绑定和定位。真实 CodeQL 覆盖及运行时数据流仍需单独验证。
+## 24 个保留案例的复核
+
+| CVE | 本轮调整 |
+|---|---|
+| CVE-2019-10077 | 保留 InterWiki 转义所在的 `handleHyperlinks`，从评分中移除同次提交的样式解析方法 `handleDiv`。 |
+| CVE-2019-17572 | 保留 Broker 的 `msgCheck` 和 `updateAndCreateTopic`，补充 `TopicConfigManager.createTopicInSendMessageMethod` 及构造存储路径的 `ConsumeQueue` 构造器。移出 ACL 配置及客户端入口。 |
+| CVE-2022-31192 | 保留 `processForm`，以 `getNewToken` 和 `processToken` 覆盖实际持久化和读回，替换链接包装方法。读回的姓名交给 `request-information.jsp` 渲染。 |
+| CVE-2018-1260 | 保留两条 endpoint 标注，补充漏洞版实际求值位置 `SpelView.render`。 |
+| CVE-2023-33962 | 两条 `append` 标注均使用 CodeQL 精确签名。 |
+
+CVE-2019-0207 的现有数据库覆盖 `tapestry-ioc` 中的修复点。HTTP 入口和资源解析位于 `tapestry-core`，加入这些方法作为评分目标需要先扩大建库范围。
+
+使用 48 个现有 CodeQL 数据库的结构表验证了 54 条标注。Evaluator 在漏洞版解析到 60 个目标方法，在修复版解析到 59 个目标方法，并确认 `SpelView.render` 随补丁删除。该核对验证方法绑定和评分规则。

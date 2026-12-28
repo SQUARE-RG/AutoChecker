@@ -8,50 +8,39 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Spreads the contents of a bundled archive below a destination root.
+ * Unpacks a bundled archive strictly below a destination directory.
  */
-public class VarVP1_Variant {
+public class VarB3_Variant {
 
 	private static final int CHUNK = 1024 * 8;
 
-	/** Carrier for the destination hint derived from an archive member. */
-	private static final class MemberHint {
-
-		private final String relativeLocation;
-
-		private MemberHint(String relativeLocation) {
-			this.relativeLocation = relativeLocation;
-		}
-
-		String relativeLocation() {
-			return relativeLocation;
-		}
-	}
-
-	public static void spread(String archivePath, String destinationRoot) throws IOException {
+	public static void unpack(String archivePath, String destinationRoot) throws IOException {
 		ZipFile archive = null;
 		try {
 			archive = new ZipFile(new File(archivePath));
 
-			new File(destinationRoot).mkdir();
+			File destinationRootFile = new File(destinationRoot);
+			destinationRootFile.mkdir();
+			Path basePath = destinationRootFile.toPath().normalize();
 
 			Enumeration<? extends ZipEntry> members = archive.entries();
 			while (members.hasMoreElements()) {
 				ZipEntry member = members.nextElement();
 
-				MemberHint hint = describe(member);
-				File destination = locate(destinationRoot, hint);
-
+				File destination = resolveWithin(basePath, member.getName());
 				File destinationParent = destination.getParentFile();
-				destinationParent.mkdirs();
+				if (destinationParent != null) {
+					destinationParent.mkdirs();
+				}
 
 				if (!member.isDirectory()) {
-					transfer(archive, member, destination);
+					copyBytes(archive, member, destination);
 				}
 			}
 		} finally {
@@ -59,15 +48,19 @@ public class VarVP1_Variant {
 		}
 	}
 
-	private static MemberHint describe(ZipEntry member) {
-		return new MemberHint(member.getName());
+	/**
+	 * Resolves {@code memberName} against {@code basePath} and rejects any result
+	 * that escapes the extraction root.
+	 */
+	private static File resolveWithin(Path basePath, String memberName) throws IOException {
+		Path resolved = basePath.resolve(memberName).normalize();
+		if (!resolved.startsWith(basePath)) {
+			throw new IOException("archive member escapes extraction root: " + memberName);
+		}
+		return resolved.toFile();
 	}
 
-	private static File locate(String destinationRoot, MemberHint hint) {
-		return new File(destinationRoot, hint.relativeLocation());
-	}
-
-	private static void transfer(ZipFile archive, ZipEntry member, File destination) throws IOException {
+	private static void copyBytes(ZipFile archive, ZipEntry member, File destination) throws IOException {
 		InputStream source = null;
 		OutputStream sink = null;
 		try {

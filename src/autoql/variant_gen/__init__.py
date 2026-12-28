@@ -45,6 +45,7 @@ from .strategy_registry import (
     SAFE_VS_FLAWED_PATTERN_CHEATSHEET,
     STRATEGY_REGISTRY,
     enforce_eight_slot_policy,
+    enforce_strategy_plan_policy,
     get_strategy_spec,
     is_neutral_variant_class_name,
 )
@@ -130,6 +131,7 @@ __all__ = [
     'build_mad_hints_for_seed',
     'build_mad_index',
     'enforce_eight_slot_policy',
+    'enforce_strategy_plan_policy',
     'evaluate_query_on_packed_suite',
     'extract_java_api_references',
     'find_compatible_mad_candidates',

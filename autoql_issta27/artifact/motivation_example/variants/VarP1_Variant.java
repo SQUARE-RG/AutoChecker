@@ -8,20 +8,32 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Unpacks a bundled archive into a destination directory.
+ * Spreads the contents of a bundled archive below a destination root.
  */
-public class VarVP2_Variant {
+public class VarP1_Variant {
 
 	private static final int CHUNK = 1024 * 8;
 
-	public static void unpack(String archivePath, String destinationRoot) throws IOException {
+	/** Carrier for the destination hint derived from an archive member. */
+	private static final class MemberHint {
+
+		private final String relativeLocation;
+
+		private MemberHint(String relativeLocation) {
+			this.relativeLocation = relativeLocation;
+		}
+
+		String relativeLocation() {
+			return relativeLocation;
+		}
+	}
+
+	public static void spread(String archivePath, String destinationRoot) throws IOException {
 		ZipFile archive = null;
 		try {
 			archive = new ZipFile(new File(archivePath));
@@ -32,19 +44,14 @@ public class VarVP2_Variant {
 			while (members.hasMoreElements()) {
 				ZipEntry member = members.nextElement();
 
-				List<String> segments = new ArrayList<String>();
-				segments.add(member.getName());
-				StringBuilder builder = new StringBuilder(destinationRoot);
-				builder.append(File.separator);
-				builder.append(segments.get(0));
-				String resolvedName = builder.toString();
+				MemberHint hint = describe(member);
+				File destination = locate(destinationRoot, hint);
 
-				File destination = new File(resolvedName);
 				File destinationParent = destination.getParentFile();
 				destinationParent.mkdirs();
 
 				if (!member.isDirectory()) {
-					copyBytes(archive, member, destination);
+					transfer(archive, member, destination);
 				}
 			}
 		} finally {
@@ -52,7 +59,15 @@ public class VarVP2_Variant {
 		}
 	}
 
-	private static void copyBytes(ZipFile archive, ZipEntry member, File destination) throws IOException {
+	private static MemberHint describe(ZipEntry member) {
+		return new MemberHint(member.getName());
+	}
+
+	private static File locate(String destinationRoot, MemberHint hint) {
+		return new File(destinationRoot, hint.relativeLocation());
+	}
+
+	private static void transfer(ZipFile archive, ZipEntry member, File destination) throws IOException {
 		InputStream source = null;
 		OutputStream sink = null;
 		try {

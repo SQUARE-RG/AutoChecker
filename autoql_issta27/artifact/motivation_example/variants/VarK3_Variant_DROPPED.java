@@ -12,7 +12,7 @@ import java.util.zip.ZipFile;
 /**
  * Resolves the file system space that an archive member claims to live in.
  */
-public class VarVK2_Variant {
+public class VarK3_Variant {
 
 	public static FileSystem probeMemberSpace(String archivePath, String workspaceRoot) throws IOException {
 		FileSystem located = null;

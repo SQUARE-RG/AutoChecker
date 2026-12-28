@@ -99,14 +99,15 @@ def method_key(row):
     return (row['file'], row['class_name'], row['signature'])
 
 
-def _match_methods(methods, file_path, class_name, method_name):
+def _match_methods(methods, file_path, class_name, method_name, signature=None):
     """Match methods by (file, class, method), falling back to top_level_class for nested types."""
-    exact = [m for m in methods if m['file'] == file_path and
-             m['class_name'] == class_name and m['method'] == method_name]
+    candidates = [m for m in methods if m['file'] == file_path and
+                  m['method'] == method_name and
+                  (signature is None or m['signature'] == signature)]
+    exact = [m for m in candidates if m['class_name'] == class_name]
     if exact:
         return exact
-    return [m for m in methods if m['file'] == file_path and
-            m.get('top_level_class') == class_name and m['method'] == method_name]
+    return [m for m in candidates if m.get('top_level_class') == class_name]
 
 
 def _target_deleted_in_patch(target, deleted_lines):
@@ -145,13 +146,15 @@ class Evaluator:
             seen_fixed = set()
             seen_deleted = set()
             for row in self.truth:
-                spec = (row['file'], row['class'], row['method'])
+                # Legacy signatures are source declarations. Only explicit CodeQL
+                # signatures select individual overloads for scoring.
+                declaration = row.get('signature') or ''
+                signature = declaration[len('codeql:'):] if declaration.startswith('codeql:') else None
+                spec = (row['file'], row['class'], row['method'], signature)
                 if spec in seen_specs:
                     continue
                 seen_specs.add(spec)
-                # Match purely by (file, class, method), ignoring fragile method_start lines
-                # and including all same-name overloads on both buggy and fixed sides.
-                candidates = _match_methods(buggy_methods, row['file'], row['class'], row['method'])
+                candidates = _match_methods(buggy_methods, *spec)
                 if not candidates:
                     raise ValueError(
                         f'Ground truth cannot be resolved to an extracted function: '
@@ -162,7 +165,7 @@ class Evaluator:
                     if tkey not in seen_targets:
                         seen_targets.add(tkey)
                         self.targets.append(target)
-                fixed_matches = _match_methods(fixed_methods, row['file'], row['class'], row['method'])
+                fixed_matches = _match_methods(fixed_methods, *spec)
                 if fixed_matches:
                     for fm in fixed_matches:
                         fkey = method_key(fm)
@@ -171,10 +174,21 @@ class Evaluator:
                             self.fixed_targets.append(fm)
                 else:
                     # Conservatively reject possible moves; verify actual removal in Git patch.
-                    similar = [m for m in fixed_methods if m['method'] == row['method']]
                     from autoql.task_loader import git
                     patch = git(Path(task.repo_path), 'diff', '--unified=0', task.buggy_commit,
                                 task.fix_commit, '--', row['file'])
+                    # When Git deletes a named type's source file, an anonymous
+                    # override in another file alone is not evidence of a move.
+                    named_type_file_deleted = all(t['class_name'] for t in candidates) and bool(
+                        re.search(r'^deleted file mode ', patch, re.M)
+                    )
+                    similar = [m for m in fixed_methods if m['method'] == row['method'] and
+                               (m['class_name'] or not named_type_file_deleted)]
+                    if all(not t['class_name'] for t in candidates):
+                        # Anonymous overrides are anchored to their enclosing type.
+                        # Overrides in unrelated types do not indicate a move.
+                        similar = [m for m in similar if m['file'] == row['file'] or
+                                   m.get('top_level_class') == row['class']]
                     deleted_lines = set()
                     for start, length in re.findall(r'^@@ -(\d+)(?:,(\d+))? \+[^\n]+@@', patch, re.M):
                         a, n = int(start), int(length or 1)

@@ -232,6 +232,10 @@ class RunModeTests(unittest.TestCase):
                 json.dumps({'asExpr': {'answer': 'doc', 'doc_ids': ['1'], 'summary': 'doc'}}),
                 encoding='utf-8',
             )
+            (q0_dir / 'evidence_ast').mkdir(parents=True, exist_ok=True)
+            (q0_dir / 'evidence_ast' / 'E1-full.txt').write_text(
+                'Evidence AST: E1\n└── [Method] f\n', encoding='utf-8'
+            )
 
             task = SimpleNamespace(
                 output_dir=str(output), workspace=str(output / 'workspace'),
@@ -319,6 +323,7 @@ class RunModeTests(unittest.TestCase):
             self.assertTrue((output / 'target_only_verified.ql').is_file())
             self.assertTrue((output / 'ql' / 'candidate-1.ql').is_file())
             self.assertTrue((output / 'q0_source_metadata.json').is_file())
+            self.assertTrue((output / 'evidence_ast' / 'E1-full.txt').is_file())
             # Stage 1 limits remain untouched even with --enable-generalization
             self.assertEqual(captured['limits'].max_semantic_repairs, 3)
             self.assertEqual(captured['limits'].max_query_attempts, 7)

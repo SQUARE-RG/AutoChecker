@@ -20,6 +20,7 @@
         "17": "/root/.sdkman/candidates/java/17.0.12.0-oracle/",
         "21": "/root/.sdkman/candidates/java/21.0.12.0-oracle/",
         "24": "/root/.sdkman/candidates/java/24.0.2.0-oracle/",
+        "25": "/root/.sdkman/candidates/java/25.0.5.1+2-tem/",
         "8": "/root/.sdkman/candidates/java/8.0.514.0+1-tem/"
     },
     "mvn": {

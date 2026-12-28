@@ -37,6 +37,9 @@ class QueryState(TypedDict, total=False):
     best_query: dict | None
     baseline_orig_non_target_alerts: int
     use_best_as_repair_base: bool
+    rejected_attempts: list
+    orig_regressed: bool
+    attempt_include_ast: bool
     seed_alignment: dict
     seed_lock: dict
     variant_suite_lock: dict

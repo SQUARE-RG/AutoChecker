@@ -1,5 +1,6 @@
 \documentclass[acmsmall,screen,review,anonymous]{acmart}
 \usepackage{array}
+\usepackage{multirow}
 \floatstyle{plaintop}
 \newfloat{algorithm}{t!}{loa}
 \floatname{algorithm}{Algorithm}
@@ -13,6 +14,10 @@
 \graphicspath{{figures/}}
 
 \newcommand{\systemname}{AutoQL}
+% Placeholder macro for pending experimental values (search \tbd before submission)
+\newcommand{\tbd}[1]{\textcolor{codecm}{#1}}
+\newcommand{\cmark}{\checkmark}
+\newcommand{\xmark}{$\times$}
 
 
 \input{style/codebox}

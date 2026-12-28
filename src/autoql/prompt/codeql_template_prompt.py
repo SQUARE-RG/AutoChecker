@@ -86,6 +86,20 @@ select
   "[Alert message derived from the vulnerability]"
 ```
 
+For branch-sensitive guard/validation checks (e.g., `if (!isValid(x)) throw ...;` or allow-list checks dominating a sink), prefer CodeQL's built-in `DataFlow::BarrierGuard` over hand-rolled CFG dominance loops:
+
+```query
+import semmle.code.java.controlflow.Guards
+
+private predicate myGuardChecks(Guard g, Expr e, boolean branch) {
+  /* holds when guard `g` evaluating to `branch` validates expression `e` */
+}
+// Inside your DataFlow::ConfigSig module:
+// predicate isBarrier(DataFlow::Node n) {
+//   n = DataFlow::BarrierGuard<myGuardChecks/3>::getABarrierNode()
+// }
+```
+
 For `@kind problem`, return the detected entity followed by its alert message.
 For `@kind path-problem`, use an appropriate path query configuration and return the required source, sink, and message columns.
 

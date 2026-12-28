@@ -126,11 +126,22 @@ class StreamingLLM:
             handle.flush()
             os.fsync(handle.fileno())
         groups = {}
-        extra_phases = tuple(
-            p for p in ('query_generalization', 'seed', 'router', 'variant')
-            if any(r.get('phase') == p for r in self.records)
+        known_extra_order = (
+            'query_generalization',
+            'seed',
+            'router',
+            'variant',
+            'variant_planner',
+            'variant_v2_buggy',
+            'variant_v2_fixed',
+            'variant_critic',
         )
-        phases = ('analysis', 'query') + extra_phases + ('total',)
+        observed = {r.get('phase') for r in self.records if r.get('phase')}
+        ordered_extra = [p for p in known_extra_order if p in observed]
+        unknown_extra = sorted(
+            observed - {'analysis', 'query', 'total'} - set(known_extra_order)
+        )
+        phases = ('analysis', 'query') + tuple(ordered_extra) + tuple(unknown_extra) + ('total',)
         for phase in phases:
             rows = [r for r in self.records if phase == 'total' or r['phase'] == phase]
             groups[phase] = {'physical_requests': len(rows),
@@ -152,7 +163,11 @@ class StreamingLLM:
             maximum = self.limits.seed_max_model_calls * (1 + self.limits.seed_semantic_max_regens)
         elif phase == 'router':
             maximum = self.limits.router_max_model_calls
-        elif phase == 'variant':
+        elif phase in ('variant_v2_buggy', 'variant_v2_fixed'):
+            maximum = self.limits.variant_v2_batch_max_model_calls
+        elif phase in ('variant_planner', 'variant_critic'):
+            maximum = 4
+        elif phase == 'variant' or phase.startswith('variant'):
             maximum = self.limits.variant_max_model_calls * 4
         elif phase == 'query_generalization':
             maximum = self.limits.generalization_max_query_model_calls

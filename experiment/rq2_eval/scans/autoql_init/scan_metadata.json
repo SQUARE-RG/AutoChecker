@@ -1,0 +1,18 @@
+{
+  "method": "autoql_init",
+  "scanned_at_utc": "2026-12-28T10:58:54Z",
+  "codeql_bin": "/opt/codeql-bundle-2.23.3/codeql",
+  "timeout_sec": 300,
+  "sample_cap": 50,
+  "tasks_total": 12,
+  "tasks_ok": 12,
+  "total_raw_alerts": 17,
+  "total_dedup_locations": 12,
+  "total_sampled_for_audit": 12,
+  "audited_sampled": 12,
+  "confirmed_vulns": 1,
+  "new_vulns": 0,
+  "summary_csv": "/root/code_check/experiment/rq2_eval/scans/autoql_init/scan_summary.csv",
+  "audit_csv": "/root/code_check/experiment/rq2_eval/scans/autoql_init/alerts_for_audit.csv",
+  "audit_md": "/root/code_check/experiment/rq2_eval/scans/autoql_init/audit_report.md"
+}

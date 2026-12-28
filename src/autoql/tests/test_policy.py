@@ -17,6 +17,8 @@ class PolicyTests(unittest.TestCase):
             'answer: global taint tracking')
         messages = render(spec, '', '', retrieval_history)
         self.assertIn('class Source extends DataFlow::Node', messages[0].content)
+        self.assertIn('DataFlow::BarrierGuard<myGuardChecks/3>::getABarrierNode()', messages[0].content)
+        self.assertIn('search_codeql_lib', messages[0].content)
         self.assertIn('# Tools Usage', messages[0].content)
         self.assertIn('get_doc_detail({"queries":', messages[0].content)
         self.assertIn('get_evidence_ast', messages[0].content)

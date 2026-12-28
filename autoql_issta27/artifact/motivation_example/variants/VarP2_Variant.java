@@ -8,15 +8,16 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Unpacks a bundled archive strictly below a destination directory.
+ * Unpacks a bundled archive into a destination directory.
  */
-public class VarVB1_Variant {
+public class VarP2_Variant {
 
 	private static final int CHUNK = 1024 * 8;
 
@@ -25,19 +26,22 @@ public class VarVB1_Variant {
 		try {
 			archive = new ZipFile(new File(archivePath));
 
-			File destinationRootFile = new File(destinationRoot);
-			destinationRootFile.mkdir();
-			Path basePath = destinationRootFile.toPath().normalize();
+			new File(destinationRoot).mkdir();
 
 			Enumeration<? extends ZipEntry> members = archive.entries();
 			while (members.hasMoreElements()) {
 				ZipEntry member = members.nextElement();
 
-				File destination = resolveWithin(basePath, member.getName());
+				List<String> segments = new ArrayList<String>();
+				segments.add(member.getName());
+				StringBuilder builder = new StringBuilder(destinationRoot);
+				builder.append(File.separator);
+				builder.append(segments.get(0));
+				String resolvedName = builder.toString();
+
+				File destination = new File(resolvedName);
 				File destinationParent = destination.getParentFile();
-				if (destinationParent != null) {
-					destinationParent.mkdirs();
-				}
+				destinationParent.mkdirs();
 
 				if (!member.isDirectory()) {
 					copyBytes(archive, member, destination);
@@ -46,18 +50,6 @@ public class VarVB1_Variant {
 		} finally {
 			release(archive);
 		}
-	}
-
-	/**
-	 * Resolves {@code memberName} against {@code basePath} and rejects any result
-	 * that escapes the extraction root.
-	 */
-	private static File resolveWithin(Path basePath, String memberName) throws IOException {
-		Path resolved = basePath.resolve(memberName).normalize();
-		if (!resolved.startsWith(basePath)) {
-			throw new IOException("archive member escapes extraction root: " + memberName);
-		}
-		return resolved.toFile();
 	}
 
 	private static void copyBytes(ZipFile archive, ZipEntry member, File destination) throws IOException {

@@ -9,34 +9,34 @@ StrategyCategory = Literal['S', 'K', 'P', 'B', 'C']
 BaseSide = Literal['buggy', 'fixed']
 
 ACTIVE_V2_STRATEGIES: tuple[str, ...] = (
-    'V-S1',
-    'V-S2',
-    'V-K1a',
-    'V-K1b',
-    'V-K2',
-    'V-K3',
-    'V-P1',
-    'V-P2',
-    'V-P3a',
-    'V-P3b',
-    'V-B1',
-    'V-B2',
-    'V-B3',
+    'S1',
+    'S2',
+    'K1',
+    'K2',
+    'K3',
+    'K4',
+    'P1',
+    'P2',
+    'P3',
+    'P4',
+    'B1',
+    'B2',
+    'B3',
 )
 
 DEFERRED_V2_STRATEGIES: tuple[str, ...] = (
-    'V-C1',
-    'V-C2',
+    'C1',
+    'C2',
 )
 
 ALL_V2_STRATEGIES: tuple[str, ...] = ACTIVE_V2_STRATEGIES + DEFERRED_V2_STRATEGIES
 
 StrategyId = Literal[
-    'V-S1', 'V-S2',
-    'V-K1a', 'V-K1b', 'V-K2', 'V-K3',
-    'V-P1', 'V-P2', 'V-P3a', 'V-P3b',
-    'V-B1', 'V-B2', 'V-B3',
-    'V-C1', 'V-C2',
+    'S1', 'S2',
+    'K1', 'K2', 'K3', 'K4',
+    'P1', 'P2', 'P3', 'P4',
+    'B1', 'B2', 'B3',
+    'C1', 'C2',
 ]
 
 # Disallowed polarity-leaking tokens in generated neutral variant class names
@@ -74,8 +74,8 @@ class StrategySpec:
 
 
 STRATEGY_REGISTRY: dict[str, StrategySpec] = {
-    'V-S1': StrategySpec(
-        strategy_id='V-S1',
+    'S1': StrategySpec(
+        strategy_id='S1',
         name='Alternative Input Entry & Instantiation',
         category='S',
         default_base_side='buggy',
@@ -93,14 +93,14 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'authToken/secretKey) and NEVER replace with generic HTTP inputs.'
         ),
         failure_diagnosis=(
-            '[V-S1 | FAIL (FN) | Over-specialized Source] The query missed the vulnerability when the input '
+            '[S1 | FAIL (FN) | Over-specialized Source] The query missed the vulnerability when the input '
             'entry or source carrier was switched to an equivalent source within the same threat role. '
             'Broaden source modeling beyond a single framework annotation, concrete entry method, or narrow '
             'carrier type so equivalent untrusted/sensitive sources are covered.'
         ),
     ),
-    'V-S2': StrategySpec(
-        strategy_id='V-S2',
+    'S2': StrategySpec(
+        strategy_id='S2',
         name='Benign Input Control',
         category='S',
         default_base_side='buggy',
@@ -114,19 +114,19 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'variable).'
         ),
         failure_diagnosis=(
-            '[V-S2 | FAIL (FP) | Missing/Over-broad Source Constraint] The query alerted even when the '
+            '[S2 | FAIL (FP) | Missing/Over-broad Source Constraint] The query alerted even when the '
             'downstream operation received only a constant, trusted local value, or non-sensitive input. '
             'Ensure the query requires flow from an actual untrusted/sensitive source and excludes compile-time '
             'constants and benign metadata.'
         ),
     ),
-    'V-K1a': StrategySpec(
-        strategy_id='V-K1a',
+    'K1': StrategySpec(
+        strategy_id='K1',
         name='Sibling Overload & Dangerous Parameter Slot',
         category='K',
         default_base_side='buggy',
         expected_alert=True,
-        tier=1,  # fallback for tier-1 slot 4 when V-K2 is N/A; otherwise tier-3 elastic
+        tier=1,  # fallback for tier-1 slot 4 when K3 is N/A; otherwise tier-3 elastic
         priority=34,
         uses_mad=True,
         short_instruction=(
@@ -135,13 +135,13 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             '`this`, or another mutator/execution overload on the same type).'
         ),
         failure_diagnosis=(
-            '[V-K1a | FAIL (FN) | Rigid Sink Overload/Slot] The query missed the vulnerability when the same '
+            '[K1 | FAIL (FN) | Rigid Sink Overload/Slot] The query missed the vulnerability when the same '
             'dangerous API family was invoked via a sibling overload or alternate dangerous parameter slot. '
             'Relax rigid arity/parameter-index checks to cover sibling dangerous overloads and receiver/slot forms.'
         ),
     ),
-    'V-K1b': StrategySpec(
-        strategy_id='V-K1b',
+    'K2': StrategySpec(
+        strategy_id='K2',
         name='Subclass & Interface Polymorphism',
         category='K',
         default_base_side='buggy',
@@ -150,18 +150,17 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
         priority=33,
         uses_mad=True,
         short_instruction=(
-            'Introduce a custom concrete/abstract subclass extending a non-final core class or implementing a '
-            'core interface involved in the source or sink (e.g., `class CustomEntry extends ZipEntry` or '
-            'custom interface implementation), and trigger the exact same vulnerability through that subtype.'
+            'Introduce a custom concrete/abstract subclass extending a non-final core sink class or implementing '
+            'a core sink interface, and trigger the exact same dangerous operation through that subtype.'
         ),
         failure_diagnosis=(
-            '[V-K1b | FAIL (FN) | Missing Type Polymorphism] The query missed the vulnerability when accessed '
-            'through a subclass or interface implementation. Anchor type checks on supertypes/interfaces using '
-            'reflexive-transitive supertype relations instead of exact concrete class equality.'
+            '[K2 | FAIL (FN) | Missing Type Polymorphism] The query missed the vulnerability when the sink was '
+            'invoked through a subclass or interface implementation. Anchor type checks on supertypes/interfaces '
+            'using reflexive-transitive supertype relations instead of exact concrete class equality.'
         ),
     ),
-    'V-K2': StrategySpec(
-        strategy_id='V-K2',
+    'K3': StrategySpec(
+        strategy_id='K3',
         name='Cross-Library / Standard Equivalent Sink',
         category='K',
         default_base_side='buggy',
@@ -177,14 +176,14 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'or standard logging frameworks).'
         ),
         failure_diagnosis=(
-            '[V-K2 | FAIL (FN) | Narrow Single-Library Sink] The query missed the vulnerability when the '
+            '[K3 | FAIL (FN) | Narrow Single-Library Sink] The query missed the vulnerability when the '
             'dangerous operation was expressed using an equivalent standard-library or ecosystem API of the same '
             'security class. Generalize sink modeling to cover equivalent dangerous operations across standard '
             'and common ecosystem APIs rather than matching only the original repository API.'
         ),
     ),
-    'V-K3': StrategySpec(
-        strategy_id='V-K3',
+    'K4': StrategySpec(
+        strategy_id='K4',
         name='Safe Parameter Role / Safe Overload / Safe Subclass',
         category='K',
         default_base_side='buggy',
@@ -198,14 +197,14 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'context instead of template code, query string after `?`, or a safe subclass).'
         ),
         failure_diagnosis=(
-            '[V-K3 | FAIL (FP) | Imprecise Sink Parameter/Mode Discrimination] The query alerted on a '
+            '[K4 | FAIL (FP) | Imprecise Sink Parameter/Mode Discrimination] The query alerted on a '
             'structurally safe invocation of the API (such as a harmless parameter slot, non-shell parameterized '
             'argument list, or safe overload). Refine sink/barrier predicates to distinguish dangerous argument '
             'roles and modes from safe ones.'
         ),
     ),
-    'V-P1': StrategySpec(
-        strategy_id='V-P1',
+    'P1': StrategySpec(
+        strategy_id='P1',
         name='Interprocedural, Object Field & Callback Flow',
         category='P',
         default_base_side='buggy',
@@ -219,13 +218,13 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'accumulator and bound check together and split only the upstream value-producing helper.'
         ),
         failure_diagnosis=(
-            '[V-P1 | FAIL (FN) | Intraprocedural-Only Tracking] The query missed the vulnerability once data or '
+            '[P1 | FAIL (FN) | Intraprocedural-Only Tracking] The query missed the vulnerability once data or '
             'state crossed a helper method, wrapper object field, or callback boundary. Use global interprocedural '
             'dataflow/taint tracking (or transitive call/field propagation) instead of single-method matching.'
         ),
     ),
-    'V-P2': StrategySpec(
-        strategy_id='V-P2',
+    'P2': StrategySpec(
+        strategy_id='P2',
         name='Collection, Array, StringBuilder & Stream Wrapping',
         category='P',
         default_base_side='buggy',
@@ -238,14 +237,14 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'and read (`arr[i] = val`), or standard `File`/`Path`/`Reader` wrapper conversions.'
         ),
         failure_diagnosis=(
-            '[V-P2 | FAIL (FN) | Incomplete Carrier Propagation] The query lost flow when the value passed '
+            '[P2 | FAIL (FN) | Incomplete Carrier Propagation] The query lost flow when the value passed '
             'through standard containers (`List`/`Map`/arrays), string builders (`StringBuilder`/`String.format`), '
             'or path/stream wrapper objects. Ensure taint tracking and additional flow steps cover standard '
             'carrier transformations.'
         ),
     ),
-    'V-P3a': StrategySpec(
-        strategy_id='V-P3a',
+    'P3': StrategySpec(
+        strategy_id='P3',
         name='Split Fluent Chain & Post-Construction Mutation',
         category='P',
         default_base_side='buggy',
@@ -258,13 +257,13 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'via a setter/reassignment before triggering the sink.'
         ),
         failure_diagnosis=(
-            '[V-P3a | FAIL (FN) | Rigid Inline AST or Missed State Mutation] The query missed the vulnerability '
+            '[P3 | FAIL (FN) | Rigid Inline AST or Missed State Mutation] The query missed the vulnerability '
             'after splitting chained calls into local aliases or mutating an initially safe object before sink '
             'execution. Avoid rigid parent-child AST nesting and track post-construction mutations.'
         ),
     ),
-    'V-P3b': StrategySpec(
-        strategy_id='V-P3b',
+    'P4': StrategySpec(
+        strategy_id='P4',
         name='Guard/Validation Placed After Sink Execution',
         category='P',
         default_base_side='fixed',
@@ -278,36 +277,13 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'validation.'
         ),
         failure_diagnosis=(
-            '[V-P3b | FAIL (FN) | Missing Control-Flow Ordering Check] The query stayed silent even when the '
+            '[P4 | FAIL (FN) | Missing Control-Flow Ordering Check] The query stayed silent even when the '
             'validation/check executed AFTER the dangerous operation had already run. Enforce control-flow '
             'dominance so a guard only sanitizes sinks that execute strictly after the guard succeeds.'
         ),
     ),
-    'V-B1': StrategySpec(
-        strategy_id='V-B1',
-        name='Alternative Valid Security Fix or Helper Guard',
-        category='B',
-        default_base_side='fixed',
-        expected_alert=False,
-        tier=1,
-        priority=11,
-        pure_deletion_base_side='buggy',
-        short_instruction=(
-            'Produce a genuinely safe implementation using an alternative standard security fix or by factoring '
-            'the validation into a cross-method throwing helper (`private void validateInput(...)`) and/or '
-            'flipping `if`-guard polarity (`if (!valid) throw; sink();` <-> `if (valid) { sink(); }`). '
-            'For pure-deletion fixes where `seed_fixed` removed the method, start from `seed_buggy` and apply '
-            'a standard verified defense from the Safe Pattern Reference.'
-        ),
-        failure_diagnosis=(
-            '[V-B1 | FAIL (FP) | Over-specialized Fix/Barrier Recognition] The query still alerted on a valid '
-            'alternative security fix (such as an equivalent standard defense, flipped guard branch style, or '
-            'cross-method throwing validation helper). Generalize barrier/sanitizer modeling beyond the single '
-            'patch shape or private helper name of the original fix.'
-        ),
-    ),
-    'V-B2': StrategySpec(
-        strategy_id='V-B2',
+    'B1': StrategySpec(
+        strategy_id='B1',
         name='Flawed Sanitization or Weak Allowlist',
         category='B',
         default_base_side='fixed',
@@ -323,14 +299,14 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'NEVER label a genuinely safe fix as flawed.'
         ),
         failure_diagnosis=(
-            '[V-B2 | FAIL (FN) | Overly Permissive Sanitizer/Barrier] The query suppressed the alert on an '
+            '[B1 | FAIL (FN) | Overly Permissive Sanitizer/Barrier] The query suppressed the alert on an '
             'insufficient or bypassable sanitization/check. Tighten barrier conditions so incomplete checks '
             '(e.g., prefix check without normalization/boundary separator, single replacement, or non-constant '
             'allowlists) do not clear taint.'
         ),
     ),
-    'V-B3': StrategySpec(
-        strategy_id='V-B3',
+    'B2': StrategySpec(
+        strategy_id='B2',
         name='Broken Guard Control Flow or Wrong-Variable Check',
         category='B',
         default_base_side='fixed',
@@ -346,14 +322,37 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             'variable to the sink; or (d) drop one half of a required `&&` guard.'
         ),
         failure_diagnosis=(
-            '[V-B3 | FAIL (FN) | Unbound or Non-Dominating Guard] The query suppressed the alert even though '
+            '[B2 | FAIL (FN) | Unbound or Non-Dominating Guard] The query suppressed the alert even though '
             'the guard failed to dominate the sink on the valid branch or checked a different variable. Bind '
             'barrier guards to the exact flowing value and enforce branch-sensitive control-flow dominance '
             'instead of method-level presence checks.'
         ),
     ),
-    'V-C1': StrategySpec(
-        strategy_id='V-C1',
+    'B3': StrategySpec(
+        strategy_id='B3',
+        name='Alternative Valid Security Fix or Helper Guard',
+        category='B',
+        default_base_side='fixed',
+        expected_alert=False,
+        tier=1,
+        priority=11,
+        pure_deletion_base_side='buggy',
+        short_instruction=(
+            'Produce a genuinely safe implementation using an alternative standard security fix or by factoring '
+            'the validation into a cross-method throwing helper (`private void validateInput(...)`) and/or '
+            'flipping `if`-guard polarity (`if (!valid) throw; sink();` <-> `if (valid) { sink(); }`). '
+            'For pure-deletion fixes where `seed_fixed` removed the method, start from `seed_buggy` and apply '
+            'a standard verified defense from the Safe Pattern Reference.'
+        ),
+        failure_diagnosis=(
+            '[B3 | FAIL (FP) | Over-specialized Fix/Barrier Recognition] The query still alerted on a valid '
+            'alternative security fix (such as an equivalent standard defense, flipped guard branch style, or '
+            'cross-method throwing validation helper). Generalize barrier/sanitizer modeling beyond the single '
+            'patch shape or private helper name of the original fix.'
+        ),
+    ),
+    'C1': StrategySpec(
+        strategy_id='C1',
         name='Missing, Inverted or Insufficient Security Config',
         category='C',
         default_base_side='fixed',
@@ -363,10 +362,10 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
         enabled=False,
         requires_non_deleted_fix=True,
         short_instruction='[Deferred in V2 Phase 1] Missing/inverted/insufficient engine configuration switches.',
-        failure_diagnosis='[V-C1 | FAIL (FN)] Security configuration switches were not verified completely.',
+        failure_diagnosis='[C1 | FAIL (FN)] Security configuration switches were not verified completely.',
     ),
-    'V-C2': StrategySpec(
-        strategy_id='V-C2',
+    'C2': StrategySpec(
+        strategy_id='C2',
         name='Config Override, Mixed Policy & External File Flip',
         category='C',
         default_base_side='fixed',
@@ -376,48 +375,48 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
         enabled=False,
         requires_non_deleted_fix=True,
         short_instruction='[Deferred in V2 Phase 1] Annotation override, mixed policy arrays, or external config flip.',
-        failure_diagnosis='[V-C2 | FAIL (FN)] Effective security configuration override or mixed policy was missed.',
+        failure_diagnosis='[C2 | FAIL (FN)] Effective security configuration override or mixed policy was missed.',
     ),
 }
 
 
-SAFE_VS_FLAWED_PATTERN_CHEATSHEET = """# Verified Safe (`V-B1` TN) vs Flawed (`V-B2` TP) Pattern Reference
+SAFE_VS_FLAWED_PATTERN_CHEATSHEET = """# Verified Safe (`B3` TN) vs Flawed (`B1` TP) Pattern Reference
 Follow these verified ground-truth rules strictly to avoid inverted labels:
 
 1. **Path Traversal / Zip Slip (CWE-022 / CWE-023)**
-   - **GENUINELY SAFE (`V-B1`, TN)**:
+   - **GENUINELY SAFE (`B3`, TN)**:
      * `Path target = baseDir.toPath().resolve(name).normalize(); if (!target.startsWith(baseDir.toPath().normalize())) throw new IOException();` (Note: `java.nio.file.Path.startsWith(Path)` compares path components, so it IS safe without a trailing separator!)
      * `String base = baseDir.getCanonicalPath() + File.separator; String dst = file.getCanonicalPath(); if (!dst.startsWith(base)) throw new IOException();` (inline OR extracted into `private void validatePath(File baseDir, File file) throws IOException`)
      * `String safeName = new File(entryName).getName();` (basename-only extraction strips all directory/traversal components)
-   - **GENUINELY FLAWED (`V-B2`, TP)**:
+   - **GENUINELY FLAWED (`B1`, TP)**:
      * `String.startsWith` WITHOUT normalization/canonicalization (e.g., `file.getPath().startsWith(baseDir.getPath())` — bypassable with `..`)
      * `file.getCanonicalPath().startsWith(baseDir.getCanonicalPath())` WITHOUT trailing `File.separator` on `String.startsWith` (sibling-directory prefix bypass `/base_evil`)
      * Single non-recursive `entryName.replace("../", "")` (bypassable with `....//`)
-     * **NEVER** mark `Path.normalize().startsWith(Path)` as flawed (`V-B2`)!
+     * **NEVER** mark `Path.normalize().startsWith(Path)` as flawed (`B1`)!
 
 2. **OS Command Injection (CWE-078)**
-   - **GENUINELY SAFE (`V-B1` or `V-K3`, TN)**:
+   - **GENUINELY SAFE (`B3` or `K4`, TN)**:
      * Non-shell parameterized process execution: `new ProcessBuilder("/usr/bin/mytool", userArg).start()` (no `sh`/`bash`/`cmd` interpreter)
      * Strict character allowlist on the exact tainted variable before execution: `if (!arg.matches("^[a-zA-Z0-9._-]+$")) throw new IllegalArgumentException();`
-   - **GENUINELY FLAWED (`V-B2`, TP)**:
+   - **GENUINELY FLAWED (`B1`, TP)**:
      * `arg.replaceFirst(";", "")` or stripping only one metacharacter (e.g. only `;`, leaving `|`, `&`, `$(...)`, backticks)
      * Passing `"bash", "-c", "cmd " + arg` via `String[]` or `List<String>` (still interpreted by shell!)
 
 3. **SQL Injection (CWE-089)**
-   - **GENUINELY SAFE (`V-B1`, TN)**: `PreparedStatement` with `?` bind parameter (`ps.setString(1, input)`), OR immutable compile-time constant allowlist (`Set.of("a", "b").contains(input)`).
-   - **GENUINELY FLAWED (`V-B2`, TP)**: Concatenating input into `prepareStatement("... " + input)`, or allowlist stored in a non-final mutable list populated with non-constant input.
+   - **GENUINELY SAFE (`B3`, TN)**: `PreparedStatement` with `?` bind parameter (`ps.setString(1, input)`), OR immutable compile-time constant allowlist (`Set.of("a", "b").contains(input)`).
+   - **GENUINELY FLAWED (`B1`, TP)**: Concatenating input into `prepareStatement("... " + input)`, or allowlist stored in a non-final mutable list populated with non-constant input.
 
 4. **Sensitive Information in Logs (CWE-532)**
-   - **GENUINELY SAFE (`V-B1`, TN)**: Logging only masked/hashed/redacted value (`maskSecret(pwd)` returning `"***"`) or non-sensitive metadata (`pwd.length()` / `pwd != null`).
-   - **GENUINELY FLAWED (`V-B2`, TP)**: Calling non-redacting string operations like `pwd.trim()` or `String.valueOf(pwd)` before logging.
+   - **GENUINELY SAFE (`B3`, TN)**: Logging only masked/hashed/redacted value (`maskSecret(pwd)` returning `"***"`) or non-sensitive metadata (`pwd.length()` / `pwd != null`).
+   - **GENUINELY FLAWED (`B1`, TP)**: Calling non-redacting string operations like `pwd.trim()` or `String.valueOf(pwd)` before logging.
 
 5. **Integer Overflow / Narrowing (CWE-190 / CWE-681)**
-   - **GENUINELY SAFE (`V-B1`, TN)**: Widening accumulator to `long`, using `Math.addExact(...)`, or bounding before arithmetic (`if (val > 0 && val <= Integer.MAX_VALUE - acc)`).
-   - **GENUINELY FLAWED (`V-B2`, TP)**: Checking only lower bound `if (val >= 0)` before addition overflow, or widening then narrowing back `(int) (acc + val)`.
+   - **GENUINELY SAFE (`B3`, TN)**: Widening accumulator to `long`, using `Math.addExact(...)`, or bounding before arithmetic (`if (val > 0 && val <= Integer.MAX_VALUE - acc)`).
+   - **GENUINELY FLAWED (`B1`, TP)**: Checking only lower bound `if (val >= 0)` before addition overflow, or widening then narrowing back `(int) (acc + val)`.
 
 6. **XSS / SSRF / Open Redirect (CWE-079 / CWE-918 / CWE-601)**
-   - **GENUINELY SAFE (`V-B1`, TN)**: Fixed trusted host prefix with trailing slash `"https://example.com/" + path` (SSRF), exact constant allowlist `ALLOWED.contains(url)`, or HTML escaping / `application/json` content type (XSS).
-   - **GENUINELY FLAWED (`V-B2`, TP)**: Missing slash after host/port (`"https://example.com" + param`), suffix instead of prefix (`param + "https://example.com/"`), or non-recursive `replaceAll("http://", "")`.
+   - **GENUINELY SAFE (`B3`, TN)**: Fixed trusted host prefix with trailing slash `"https://example.com/" + path` (SSRF), exact constant allowlist `ALLOWED.contains(url)`, or HTML escaping / `application/json` content type (XSS).
+   - **GENUINELY FLAWED (`B1`, TP)**: Missing slash after host/port (`"https://example.com" + param`), suffix instead of prefix (`param + "https://example.com/"`), or non-recursive `replaceAll("http://", "")`.
 """
 
 
@@ -446,13 +445,13 @@ def make_default_neutral_class_name(strategy_id: str, suffix: str = 'Case') -> s
     return f'{spec.class_prefix}_{clean_suffix}'
 
 
-def enforce_eight_slot_policy(
+def enforce_strategy_plan_policy(
     items: list[dict[str, Any]],
     *,
-    max_active: int = 8,
+    max_active: int | None = None,
     fixed_is_pure_deletion: bool = False,
 ) -> list[dict[str, Any]]:
-    """Deterministically enforce V2 single-label, pure-deletion, mutual-exclusion, and <= max_active slot rules."""
+    """Deterministically enforce V2 single-label, pure-deletion, and optional max_active slot rules."""
     by_id: dict[str, dict[str, Any]] = {}
     for raw in items:
         sid = str(raw.get('strategy_id') or '').strip()
@@ -498,15 +497,15 @@ def enforce_eight_slot_policy(
             }
 
     active_ids = [sid for sid in ACTIVE_V2_STRATEGIES if by_id[sid].get('applicable')]
-    if len(active_ids) > max_active:
+    if max_active is not None and max_active > 0 and len(active_ids) > max_active:
         # Mutual-exclusion demotion priority when over budget:
-        # 1) If both V-K2 and V-K1a are active, demote V-K1a to tier-3 priority (34)
-        # 2) If both V-B3 and V-P3b are active, demote V-P3b to tier-3 priority (35)
+        # 1) If both K3 and K1 are active, demote K1 to tier-3 priority (34)
+        # 2) If both B2 and P4 are active, demote P4 to tier-3 priority (35)
         def _rank_key(sid: str) -> tuple[int, int]:
             spec = STRATEGY_REGISTRY[sid]
             prio = spec.priority
-            # Elevate V-K1a to Tier-1 slot 4 ONLY when V-K2 is NOT active
-            if sid == 'V-K1a' and 'V-K2' not in active_ids:
+            # Elevate K1 to Tier-1 slot 4 ONLY when K3 is NOT active
+            if sid == 'K1' and 'K3' not in active_ids:
                 prio = 13
             return (0 if prio < 20 else (1 if prio < 30 else 2), prio)
 
@@ -540,6 +539,10 @@ def enforce_eight_slot_policy(
     return [by_id[sid] for sid in ACTIVE_V2_STRATEGIES]
 
 
+# Backward-compatible alias for earlier callers/tests.
+enforce_eight_slot_policy = enforce_strategy_plan_policy
+
+
 __all__ = [
     'ACTIVE_V2_STRATEGIES',
     'ALL_V2_STRATEGIES',
@@ -549,6 +552,7 @@ __all__ = [
     'StrategyId',
     'StrategySpec',
     'enforce_eight_slot_policy',
+    'enforce_strategy_plan_policy',
     'get_strategy_spec',
     'is_neutral_variant_class_name',
     'make_default_neutral_class_name',

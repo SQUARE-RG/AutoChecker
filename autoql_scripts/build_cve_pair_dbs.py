@@ -795,9 +795,16 @@ def main() -> int:
                 entry[f"{label}_database_completeness"] = selected_build[
                     "database_completeness"]
                 entry[f"{label}_command"] = selected_build["command"]
-                verification = verify_extraction(db, version_files, cve_dir / "verification" / label)
+                # RefType is a source-type check. Resource-level annotations
+                # still guide module selection and are reported separately.
+                source_files = [path for path in version_files
+                                if Path(path).suffix in {".java", ".kt"}]
+                entry[f"{label}_resource_files"] = [
+                    path for path in version_files if path not in source_files
+                ]
+                verification = verify_extraction(db, source_files, cve_dir / "verification" / label)
                 entry[f"{label}_verification"] = verification
-                if version_files and not any(verification.values()):
+                if source_files and not any(verification.values()):
                     raise RuntimeError(f"no target types extracted from {label} database")
                 entry[f"{label}_database"] = str(db)
             entry["status"] = "success"

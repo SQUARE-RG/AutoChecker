@@ -21,6 +21,8 @@ class Limits:
     evidence_refresh_limit: int = 3
     # Unified per-attempt model-call budget (covers retrieval, draft edits, and retries).
     query_model_calls_per_attempt: int = 14
+    # Unified per-attempt model-call budget for Stage 3 RefinementAgent (aligned with Stage 1).
+    refinement_model_calls_per_attempt: int = 14
     # Retained for backward-compatible Limits JSON; tool calls are no longer separately capped.
     query_tool_calls_per_attempt: int = 10
     search_queries_per_call: int = 4
@@ -44,7 +46,8 @@ class Limits:
     router_max_model_calls: int = 6
     variant_max_model_calls: int = 20
     variant_max_tool_calls: int = 40
-    variant_max_active_strategies: int = 8
+    # 0 = uncapped (select all genuinely applicable strategies among active V2 strategies).
+    variant_max_active_strategies: int = 0
     variant_v2_batch_max_model_calls: int = 24
     variant_v2_batch_max_tool_calls: int = 48
     orig_alert_explosion_factor: int = 5

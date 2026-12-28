@@ -1,5 +1,72 @@
 \section{Experimental Design}
 \label{sec:experimental-design}
 
-% State the research questions and describe the subjects, baselines, and metrics.
-% Record the experimental protocol and configuration details needed for replication.
+We design our empirical evaluation to answer four research questions covering generalization effectiveness, real-world vulnerability discovery, operational cost, and internal design choices:
+\begin{itemize}
+  \item \textbf{RQ1 (Generalization Effectiveness):} How effectively do rules synthesized by \systemname{} generalize to unseen code compared with QLCoder and \systemname{}-Init, and how does generalization differ across the four semantic components $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$?
+  \item \textbf{RQ2 (Real-World Vulnerability Variant Detection):} When run on the latest snapshots of the originating open-source repositories, how many alerts, confirmed vulnerability variants, and previously unreported vulnerabilities do rules from \systemname{}, QLCoder, and official CodeQL queries identify?
+  \item \textbf{RQ3 (Cost and Efficiency):} What are the end-to-end runtime, LLM invocation, token consumption, and monetary costs of \systemname{} compared with QLCoder and \systemname{}-Init?
+  \item \textbf{RQ4 (Ablation Study):} How much does each strategy dimension ($\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}$), together with source-hiding feedback and negative-variant constraints, contribute to rule generalization?
+\end{itemize}
+
+\subsection{Benchmark Construction and Screening}
+\label{sec:exp-dataset}
+
+To evaluate \systemname{} across both historical and recent vulnerabilities while mitigating LLM pretraining data contamination, we assemble our benchmark from two disjoint Java CVE sources (zero CVE overlap): (1)~a \textbf{Recent-CVE Corpus} collected from real-world Java advisories spanning \tbd{20XX--2025} (including recent 2024--2025 disclosures), and (2)~\textbf{ChainVul-Java}~\tbd{[citation]}, a public benchmark of 69 Java CVEs spanning 2014--2023 that expands coverage of \texttt{CWE-611}, \texttt{CWE-089}, and \texttt{CWE-502}.
+
+To avoid cherry-picking, we apply fixed inclusion and exclusion criteria \emph{before} executing any rule-synthesis tool. A CVE is \textbf{included} if: (1)~both its pre- and post-patch snapshots $(P_{\text{vuln}}, P_{\text{fix}})$ build into valid CodeQL Java databases; (2)~it represents a code-level data-flow or validation flaw expressible under $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ (e.g., \texttt{CWE-022}, \texttt{078}, \texttt{079}, \texttt{089}, \texttt{094}, \texttt{190}, \texttt{502}, \texttt{532}, \texttt{611}, \texttt{918}, and \texttt{1333}); and (3)~its security patch modifies executable Java method logic (adding validation/sanitization, replacing an unsafe API, or removing a vulnerable method). A CVE is \textbf{excluded} if: (E1)~the fix touches only non-code artifacts such as XML/YAML configs, dependency versions, or imports; (E2)~the fix alters non-data-flow properties such as visibility modifiers, static allowlists/denylists, or application-specific RBAC policies; or (E3)~the patch metadata is incomplete or the repository fails dual-snapshot database construction. Table~\ref{tab:dataset-screening} summarizes the screening funnel and final CWE composition.
+
+\begin{table}[t]
+  \centering
+  \caption{Benchmark screening funnel and CWE composition across the two disjoint CVE sources (applied before running any tool). \textbf{E1}: non-code/config patch; \textbf{E2}: non-data-flow or business-specific logic; \textbf{E3}: build or metadata failure.}
+  \label{tab:dataset-screening}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l r r r r r r c >{\raggedright\arraybackslash}p{4.1cm}@{}}
+    \toprule
+    \textbf{Data Source} & \textbf{Raw} & \textbf{Dual-DB} & \textbf{E1} & \textbf{E2} & \textbf{E3} & \textbf{Final} & \textbf{Years} & \textbf{CWE Breakdown (Count)} \\
+    \midrule
+    Recent-CVE Corpus & \tbd{216} & \tbd{86} & \tbd{--} & \tbd{--} & \tbd{--} & \tbd{--} & \tbd{20XX--2025} & \tbd{CWE-022 (--), 079 (--), 094 (--), 078 (--), ...} \\
+    ChainVul-Java & 69 & \tbd{--} & \tbd{--} & \tbd{--} & \tbd{--} & \tbd{--} & 2014--2023 & \tbd{CWE-611 (--), 079 (--), 502 (--), 089 (--), ...} \\
+    \midrule
+    \textbf{Total (Zero Overlap)} & \textbf{\tbd{285}} & \textbf{\tbd{--}} & \textbf{\tbd{--}} & \textbf{\tbd{--}} & \textbf{\tbd{--}} & \textbf{\tbd{--}} & \textbf{\tbd{2014--2025}} & \textbf{\tbd{[M] CWEs across [K] Java projects}} \\
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+\subsection{Baselines and Reference}
+\label{sec:exp-baselines}
+
+We compare \systemname{} against two automated baselines and one human-authored reference:
+\begin{itemize}
+  \item \textbf{QLCoder}~\cite{qlcoder}: a representative LLM-agent framework for CodeQL rule synthesis driven by single-commit validation, RAG over CodeQL documentation, AST extraction, and a CodeQL language server. We run its full configuration (\texttt{--ablation-mode full}) with its ground-truth path isolation enabled.
+  \item \textbf{\systemname{}-Init ($Q_0$)}: the initial rule output by \systemname{}'s Stage~1 under single-commit validation (Equation~\eqref{eq:commit-check}) alone. Comparing \systemname{} against \systemname{}-Init controls for the drafting frontend and isolates the net gain of variant-guided refinement.
+  \item \textbf{Official CodeQL}: human-written security queries from the official \texttt{codeql/java-queries} pack matching each CVE's CWE category (zero synthesis cost), serving as an expert reference on both unseen suites and latest repositories.
+\end{itemize}
+
+\subsection{Evaluation Protocol and Metrics}
+\label{sec:exp-protocol}
+
+After each approach outputs its final \texttt{.ql} file (for both QLCoder and \systemname{}, a rule that fails Equation~\eqref{eq:commit-check} within its budget is counted as unverified), all rules are scored by a single offline evaluation harness under the same CodeQL environment.
+
+\paragraph{Generalization Evaluation and Fine-Grained Diagnosis (RQ1).}
+We first evaluate original-commit fidelity on $(P_{\text{vuln}}, P_{\text{fix}})$ by reporting the verification rate (\textbf{Verified}, Equation~\eqref{eq:commit-check}). Only rules that pass original-commit verification are evaluated for generalization (and we additionally confirm consistency on the common subset of CVEs verified by both QLCoder and \systemname{}). To measure generalization without circularity, we evaluate verified rules on two strictly unseen benchmarks:
+\begin{enumerate}
+  \item \textbf{Unseen Official CodeQL Test Suites:} the official \texttt{codeql/java-queries} security test suites matching each CVE's CWE, containing curated positive (vulnerable) and negative (safe) Java test methods. Because all three automated approaches (\textbf{QLCoder}, \textbf{\systemname{}-Init}, and \textbf{\systemname{}}) are isolated from these suites during synthesis, we compare them directly via macro-averaged \textbf{Precision}, \textbf{Recall}, and \textbf{F1} across verified CVEs. Official CodeQL queries are marked N/A on their own regression suites and serve as a reference on the original commits and unseen variants.
+  \item \textbf{Unseen Variant Suite ($\mathcal{V}_{\text{test}}$) and Four-Component Diagnosis:} for each applicable strategy in Stage~2, we generate multiple semantically distinct implementations (varying library APIs, interprocedural structures, or validation logic beyond identifier renaming). One variant per strategy enters $\mathcal{V}_{\text{train}}$ for \systemname{}'s Stage~3 refinement, while all remaining verified variants form the strictly unseen test suite $\mathcal{V}_{\text{test}}$, hidden from both \systemname{} and QLCoder. To validate ground-truth quality in $\mathcal{V}_{\text{test}}$, two authors independently audit a stratified random sample of \tbd{60} unseen variants to measure label accuracy and inter-rater agreement (Cohen's $\kappa$). On $\mathcal{V}_{\text{test}}$, we report overall \textbf{FP}, \textbf{FN}, \textbf{Precision}, \textbf{Recall}, and \textbf{F1}, and diagnose failures across $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ by reporting per-component positive pass rate (\textbf{Pos}, vulnerability recall), negative pass rate (\textbf{Neg}, false-positive avoidance), and overall variant pass rate (\textbf{Overall Pass}).
+\end{enumerate}
+
+\paragraph{Latest-Repository Detection and Audit Protocol (RQ2).}
+For each project in our benchmark, we check out the latest main-branch snapshot (recording its commit SHA and build date locally for reproducibility), build a fresh CodeQL database, and run rules from Official CodeQL, QLCoder, and \systemname{} (evaluating verified rules for automated methods). Because complete ground truth is unavailable on latest real-world repositories, we report the number of scanned repositories (\textbf{Repos}), raw \textbf{Total Alerts} (indicating audit burden), manually confirmed unique vulnerability variants (\textbf{Confirmed Vulns}), and previously unreported flaws (\textbf{New Vulns}). Two authors independently audit alerts to verify reachability and security impact, deduplicating multiple paths to the same vulnerable location into one unique vulnerability; when a single rule emits over 50 alerts on one repository, we deduplicate by file and sink method and audit up to 50 distinct alerts. Following responsible disclosure norms, we omit repository names, commit SHAs, and exact file paths for unpatched findings in our case table.
+
+\paragraph{Cost and Efficiency Accounting (RQ3).}
+For QLCoder, \systemname{}-Init, and \systemname{}, we log per-CVE end-to-end runtime (\textbf{Wall Time}), logical model invocations (\textbf{LLM Calls}, excluding transport retries, tallied per stage and summed to the total), aligned \textbf{Total Tokens} (combining total input tokens---including cache-read and cache-creation tokens---and total output tokens including reasoning tokens), and monetary \textbf{Cost} (computed stage-by-stage from a single unified pricing table for the shared model and converted to USD at a fixed exchange rate), reporting Mean and Median across CVEs alongside amortized \textbf{Cost per Verified Rule} ($\text{Total Cost} / \text{\#Verified Rules}$). We further break down \systemname{}'s mean time, calls, tokens, and cost across its three stages (Stage~1--3).
+
+\paragraph{Controlled Ablation Design (RQ4).}
+To eliminate upstream variance, we freeze the Stage~1 outputs (\textit{summary} and $Q_0$) and Stage~2's $\mathcal{V}_{\text{train}}$ for every CVE and re-run only Stage~3 under six ablated settings: four leave-one-dimension-out variants removing Source (\texttt{S1}--\texttt{S2}), Sink (\texttt{K1}--\texttt{K4}), Propagation (\texttt{P1}--\texttt{P4}), or Barrier (\texttt{B1}--\texttt{B3}) feedback, plus two mechanism ablations---\textbf{w/o Source-Hiding} (exposing $\mathcal{V}_{\text{train}}$ source code directly to \textbf{Refinement Agent}) and \textbf{w/o Neg.\ Variants} (removing all negative strategies \texttt{S2}, \texttt{K4}, and \texttt{B3}). All ablated rules are evaluated on the strictly unseen $\mathcal{V}_{\text{test}}$ (broken down by $\mathcal{S}/\mathcal{K}/\mathcal{P}/\mathcal{B}$) and unseen official test suites, alongside original-repository checks.
+
+\subsection{Environment and Hyperparameter Alignment}
+\label{sec:exp-config}
+
+All experiments run on the same Linux host using \textbf{CodeQL~2.23.3} (with identical \texttt{java-queries} and \texttt{java-all} packs), the exact same underlying LLM (\tbd{[Model ID]}, temperature \tbd{[T]}), identical dual-snapshot CodeQL databases, and shared timeout limits: a 3,600\,s per-CVE wall-clock cap, 180\,s per query compilation, and 300\,s per query execution. For \textbf{QLCoder}, we follow its published defaults~\cite{qlcoder}: up to $N = 10$ refinement iterations with $M = 50$ agent turns per phase/iteration (up to 550 turns in total), with ChromaDB RAG and \texttt{codeql-lsp-mcp} active. For \textbf{\systemname{}}, we use our default budgets: $T_1 = 7$ drafting attempts in Stage~1, $K_{\max} = 3$ alignment rounds in Stage~2, and $T_2 = 7$ refinement rounds in Stage~3 with early stopping after 2 consecutive stagnant rounds and a non-target alert-surge ceiling of $\max(5 \cdot \text{NT}(Q_0) + 20,\, 50)$ on $(P_{\text{vuln}}, P_{\text{fix}})$.

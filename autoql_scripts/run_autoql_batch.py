@@ -4,6 +4,7 @@
 Example:
     python autoql_scripts/run_autoql_batch.py cve.txt \
         --run-mode full \
+        --enable-generalization --variant-mode v2 \
         --exclude CVE-2022-25842 --exclude CVE-2022-32287
 
 The input and exclusion files accept one CVE per line, blank lines, and lines
@@ -103,6 +104,14 @@ def child_command(args, cve: str, output: Path) -> list[str]:
         command.extend(['--dataset', str(args.dataset)])
     if args.limits:
         command.extend(['--limits', str(args.limits)])
+    if getattr(args, 'enable_seed_gate', False):
+        command.append('--enable-seed-gate')
+    if getattr(args, 'enable_generalization', False):
+        command.append('--enable-generalization')
+    if getattr(args, 'variant_mode', None):
+        command.extend(['--variant-mode', args.variant_mode])
+    if getattr(args, 'variant_dimensions', None):
+        command.extend(['--variant-dimensions', *args.variant_dimensions])
     return command
 
 
@@ -185,6 +194,14 @@ def main() -> int:
                         help='dataset directory passed to autoql.run_patch')
     parser.add_argument('--limits', type=Path,
                         help='limits JSON passed to autoql.run_patch')
+    parser.add_argument('--enable-seed-gate', action='store_true',
+                        help='pass --enable-seed-gate to autoql.run_patch')
+    parser.add_argument('--enable-generalization', action='store_true',
+                        help='pass --enable-generalization to autoql.run_patch (runs Stage 1 -> 2 -> 3)')
+    parser.add_argument('--variant-mode', choices=('v1', 'v2'), default=None,
+                        help='variant generalization engine passed to autoql.run_patch (use v2 with --enable-generalization)')
+    parser.add_argument('--variant-dimensions', nargs='+', default=None,
+                        help='optional V1 variant dimensions forwarded to autoql.run_patch')
     parser.add_argument('--python', type=Path, default=Path(sys.executable),
                         help='Python interpreter used for each AutoQL process')
     parser.add_argument('--timeout', type=float, default=None,
@@ -224,6 +241,15 @@ def main() -> int:
         'finished_at': None,
         'cve_file': str(args.cve_file),
         'batch_dir': str(batch_dir),
+        'run_options': {
+            'run_mode': args.run_mode,
+            'enable_seed_gate': bool(args.enable_seed_gate),
+            'enable_generalization': bool(args.enable_generalization),
+            'variant_mode': args.variant_mode,
+            'variant_dimensions': args.variant_dimensions,
+            'limits': str(args.limits) if args.limits else None,
+            'timeout': args.timeout,
+        },
         'requested_count': len(cves),
         'excluded': [cve for cve in cves if cve in exclusions],
         'results': [],

@@ -298,6 +298,9 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
       pack: codeql/java-all
       extensible: sinkModel
     data:
+      - ["java.io", "File", True, "exists", "()", "", "Argument[this]", "path-injection", "manual"]
+      - ["java.io", "File", True, "isDirectory", "()", "", "Argument[this]", "path-injection", "manual"]
+      - ["java.io", "File", True, "setExecutable", "(boolean)", "", "Argument[this]", "path-injection", "manual"]
       - ["java.io", "FileOutputStream", True, "FileOutputStream", "(File)", "", "Argument[0]", "path-injection", "manual"]
       - ["java.io", "FileOutputStream", True, "FileOutputStream", "(String)", "", "Argument[0]", "path-injection", "manual"]
       - ["java.nio.file", "Files", False, "newOutputStream", "(Path,OpenOption[])", "", "Argument[0]", "path-injection", "manual"]
@@ -315,7 +318,7 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             idx = self._build_synthetic_mad_index(root)
-            self.assertEqual(len(idx['sink_models']), 8)
+            self.assertEqual(len(idx['sink_models']), 11)
             self.assertEqual(len(idx['source_models']), 2)
 
             hits = lookup_mad_kind(
@@ -340,7 +343,7 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
             jar_majors = {jar8: 52, jar17: 61}
 
             # cross_library on JDK 8: JDK Files.newOutputStream first, jar8 second, jar17 excluded!
-            cands_k2 = find_compatible_mad_candidates(
+            cands_k3 = find_compatible_mad_candidates(
                 'sinkModel',
                 'path-injection',
                 mad_index=idx,
@@ -351,13 +354,13 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
                 orig_pkg='java.io',
                 orig_type='FileOutputStream',
             )
-            types_k2 = [(c['pkg'], c['type'], c['origin']) for c in cands_k2]
-            self.assertEqual(types_k2[0], ('java.nio.file', 'Files', 'jdk'))
-            self.assertIn(('org.apache.commons.io', 'FileUtils', 'jar'), types_k2)
-            self.assertNotIn(('org.future.lib', 'NewWriter', 'jar'), types_k2)
+            types_k3 = [(c['pkg'], c['type'], c['origin']) for c in cands_k3]
+            self.assertEqual(types_k3[0], ('java.nio.file', 'Files', 'jdk'))
+            self.assertIn(('org.apache.commons.io', 'FileUtils', 'jar'), types_k3)
+            self.assertNotIn(('org.future.lib', 'NewWriter', 'jar'), types_k3)
 
             # sibling_overload for FileOutputStream returns FileOutputStream entries
-            cands_k1a = find_compatible_mad_candidates(
+            cands_k1 = find_compatible_mad_candidates(
                 'sinkModel',
                 'path-injection',
                 mad_index=idx,
@@ -368,10 +371,10 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
                 orig_pkg='java.io',
                 orig_type='FileOutputStream',
             )
-            self.assertTrue(all(c['type'] == 'FileOutputStream' for c in cands_k1a))
+            self.assertTrue(all(c['type'] == 'FileOutputStream' for c in cands_k1))
 
             # subtype_capable returns extensible=True (FileOutputStream), excludes extensible=False (Files)
-            cands_k1b = find_compatible_mad_candidates(
+            cands_k2 = find_compatible_mad_candidates(
                 'sinkModel',
                 'path-injection',
                 mad_index=idx,
@@ -380,8 +383,8 @@ class MadIndexAndSourceRegimeTests(unittest.TestCase):
                 jar_majors=jar_majors,
                 mode='subtype_capable',
             )
-            self.assertTrue(any(c['type'] == 'FileOutputStream' for c in cands_k1b))
-            self.assertFalse(any(c['type'] == 'Files' for c in cands_k1b))
+            self.assertTrue(any(c['type'] == 'FileOutputStream' for c in cands_k2))
+            self.assertFalse(any(c['type'] == 'Files' for c in cands_k2))
 
             # JDK 8 excludes java.net.http; JDK 11 includes java.net.http
             src_jdk8 = find_compatible_mad_candidates(
@@ -455,25 +458,93 @@ public class Builder {
             self.assertTrue(cmd_hints['allow_generic_source_swap'])
             self.assertEqual(cmd_hints['detected_sink_kind'], 'command-injection')
             self.assertEqual(cmd_hints['domain_source_hints'], [])
-            # Non-subclassable JDK classes (Runtime / ProcessBuilder) must not appear in V-K1b
-            k1b_types = {c['type'] for c in cmd_hints['compatible_candidates']['V-K1b']}
-            self.assertNotIn('Runtime', k1b_types)
-            self.assertNotIn('ProcessBuilder', k1b_types)
+            # Non-subclassable JDK classes (Runtime / ProcessBuilder) must not appear in K2
+            k2_types = {c['type'] for c in cmd_hints['compatible_candidates']['K2']}
+            self.assertNotIn('Runtime', k2_types)
+            self.assertNotIn('ProcessBuilder', k2_types)
+
+    def test_low_priority_file_checks_do_not_outrank_command_injection_and_multi_kind_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            idx = self._build_synthetic_mad_index(root)
+            seed_env = {
+                'sides': {'buggy': {'jdk_major': 8}},
+                'jar_index': {},
+                'jar_majors': {},
+                'preferred_tokens': set(),
+            }
+            # Mirrors CVE-2017-1000487: 3 low-priority File metadata checks + 1 real Runtime.exec sink
+            src = root / 'mixed_seed'
+            src.mkdir()
+            (src / 'Runner.java').write_text(
+                """package com.demo;
+import java.io.File;
+import java.io.IOException;
+public class Runner {
+    public void execTool(File bin, String arg) throws IOException {
+        if (bin.exists() && !bin.isDirectory()) {
+            bin.setExecutable(true);
+            Runtime.getRuntime().exec(bin.getPath() + " " + arg);
+        }
+    }
+}
+""",
+                encoding='utf-8',
+            )
+            hints = build_mad_hints_for_seed(seed_buggy_src=src, seed_env=seed_env, mad_index=idx)
+            # High-signal Runtime.exec MUST beat 3 low-priority File metadata calls!
+            self.assertEqual(hints['detected_sink_kind'], 'command-injection')
+            self.assertEqual(hints['detected_sink_kinds'], ['command-injection', 'path-injection'])
+            by_kind = hints['compatible_candidates_by_sink_kind']
+            self.assertIn('command-injection', by_kind)
+            self.assertIn('path-injection', by_kind)
+            cmd_k3_types = {c['type'] for c in by_kind['command-injection']['K3']}
+            path_k3_types = {c['type'] for c in by_kind['path-injection']['K3']}
+            self.assertIn('ProcessBuilder', cmd_k3_types)
+            self.assertIn('Files', path_k3_types)
+
+    def test_wildcard_import_recognizes_interface_parameter_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            idx = self._build_synthetic_mad_index(root)
+            seed_env = {
+                'sides': {'buggy': {'jdk_major': 8}},
+                'jar_index': {},
+                'jar_majors': {},
+                'preferred_tokens': set(),
+            }
+            src = root / 'servlet_seed'
+            src.mkdir()
+            (src / 'DemoServlet.java').write_text(
+                """package com.demo;
+import javax.servlet.http.*;
+public class DemoServlet {
+    public String read(HttpServletRequest req) {
+        return req.getParameter("cb");
+    }
+}
+""",
+                encoding='utf-8',
+            )
+            hints = build_mad_hints_for_seed(seed_buggy_src=src, seed_env=seed_env, mad_index=idx)
+            self.assertEqual(hints['detected_source_kind'], 'remote')
+            self.assertEqual(hints['source_semantics_class'], 'generic_user_input_proxy')
+            self.assertTrue(hints['allow_generic_source_swap'])
 
 
 class StrategyRegistryAndEightSlotPolicyTests(unittest.TestCase):
     def test_registry_counts_and_neutral_naming(self):
         self.assertEqual(len(ACTIVE_V2_STRATEGIES), 13)
-        self.assertEqual(DEFERRED_V2_STRATEGIES, ('V-C1', 'V-C2'))
+        self.assertEqual(DEFERRED_V2_STRATEGIES, ('C1', 'C2'))
 
-        self.assertTrue(is_neutral_variant_class_name('VarVK2_NioWriter', orig_target_classes={'IOUtils'})[0])
-        self.assertFalse(is_neutral_variant_class_name('VarVK2_SafeWriter', orig_target_classes={'IOUtils'})[0])
-        self.assertFalse(is_neutral_variant_class_name('VarVS2_BuggyInput', orig_target_classes={'IOUtils'})[0])
+        self.assertTrue(is_neutral_variant_class_name('VarK3_NioWriter', orig_target_classes={'IOUtils'})[0])
+        self.assertFalse(is_neutral_variant_class_name('VarK3_SafeWriter', orig_target_classes={'IOUtils'})[0])
+        self.assertFalse(is_neutral_variant_class_name('VarS2_BuggyInput', orig_target_classes={'IOUtils'})[0])
         self.assertFalse(is_neutral_variant_class_name('IOUtils', orig_target_classes={'IOUtils'})[0])
         self.assertFalse(is_neutral_variant_class_name('badName', orig_target_classes=set())[0])
 
     def test_eight_slot_policy_prunes_and_enforces_polarity_and_pure_deletion(self):
-        # Propose all 13 strategies as applicable (with intentionally flipped polarity on V-S2)
+        # Propose all 13 strategies as applicable (with intentionally flipped polarity on S2)
         raw_all = [
             {
                 'strategy_id': sid,
@@ -492,24 +563,35 @@ class StrategyRegistryAndEightSlotPolicyTests(unittest.TestCase):
         self.assertEqual(len(active), 8)
         # Canonical TN polarity forced regardless of input
         by_id = {x['strategy_id']: x for x in enforced}
-        self.assertFalse(by_id['V-S2']['expected_alert'])
-        self.assertFalse(by_id['V-B1']['expected_alert'])
-        self.assertFalse(by_id['V-K3']['expected_alert'])
+        self.assertFalse(by_id['S2']['expected_alert'])
+        self.assertFalse(by_id['B3']['expected_alert'])
+        self.assertFalse(by_id['K4']['expected_alert'])
         # Tier 1 anchors & mutual-exclusion winners selected
-        for must_have in ('V-S2', 'V-B1', 'V-P1', 'V-K2', 'V-B3', 'V-S1', 'V-K3'):
+        for must_have in ('S2', 'B3', 'P1', 'K3', 'B2', 'S1', 'K4'):
             self.assertIn(must_have, active_ids)
         # At least 2 TN strategies preserved
         tn_count = sum(1 for x in active if not x['expected_alert'])
         self.assertGreaterEqual(tn_count, 2)
 
-        # Pure deletion: V-P3b, V-B2, V-B3 must be disabled; V-B1 switches to base_side='buggy'
+        # Pure deletion: P4, B1, B2 must be disabled; B3 switches to base_side='buggy'
         enforced_del = enforce_eight_slot_policy(raw_all, max_active=8, fixed_is_pure_deletion=True)
         by_del = {x['strategy_id']: x for x in enforced_del}
-        for sid in ('V-P3b', 'V-B2', 'V-B3'):
+        for sid in ('P4', 'B1', 'B2'):
             self.assertFalse(by_del[sid]['applicable'])
-        self.assertTrue(by_del['V-B1']['applicable'])
-        self.assertEqual(by_del['V-B1']['base_side'], 'buggy')
-        self.assertFalse(by_del['V-B1']['expected_alert'])
+        self.assertTrue(by_del['B3']['applicable'])
+        self.assertEqual(by_del['B3']['base_side'], 'buggy')
+        self.assertFalse(by_del['B3']['expected_alert'])
+
+        # Default uncapped policy (Limits().variant_max_active_strategies == 0): keeps all applicable strategies
+        self.assertEqual(Limits().variant_max_active_strategies, 0)
+        enforced_uncapped = enforce_eight_slot_policy(raw_all, max_active=None, fixed_is_pure_deletion=False)
+        self.assertEqual(sum(1 for x in enforced_uncapped if x['applicable']), len(ACTIVE_V2_STRATEGIES))
+        by_uncapped = {x['strategy_id']: x for x in enforced_uncapped}
+        self.assertFalse(by_uncapped['S2']['expected_alert'])
+        self.assertFalse(by_uncapped['B3']['expected_alert'])
+        self.assertFalse(by_uncapped['K4']['expected_alert'])
+        enforced_uncapped_del = enforce_eight_slot_policy(raw_all, max_active=0, fixed_is_pure_deletion=True)
+        self.assertEqual(sum(1 for x in enforced_uncapped_del if x['applicable']), len(ACTIVE_V2_STRATEGIES) - 3)
 
 
 class PlannerAndCriticTests(unittest.TestCase):
@@ -532,23 +614,23 @@ class PlannerAndCriticTests(unittest.TestCase):
                 'planning_rationale': 'Domain artifact path injection.',
                 'items': [
                     {
-                        'strategy_id': 'V-S2',
+                        'strategy_id': 'S2',
                         'applicable': True,
                         'base_side': 'buggy',
                         'expected_alert': True,  # flipped on purpose
-                        'variant_class_name': 'VarVS2_SafeConst',  # polarity word on purpose
+                        'variant_class_name': 'VarS2_SafeConst',  # polarity word on purpose
                         'mutation_plan': 'Use constant filename.',
                     },
                     {
-                        'strategy_id': 'V-P1',
+                        'strategy_id': 'P1',
                         'applicable': True,
                         'base_side': 'buggy',
                         'expected_alert': True,
-                        'variant_class_name': 'VarVP1_HelperChain',
+                        'variant_class_name': 'VarP1_HelperChain',
                         'mutation_plan': 'Split flow across private helper.',
                     },
                     {
-                        'strategy_id': 'V-K3',
+                        'strategy_id': 'K4',
                         'applicable': False,
                         'skip_reason': 'No safe slot.',
                         'base_side': 'buggy',
@@ -572,15 +654,39 @@ class PlannerAndCriticTests(unittest.TestCase):
             saved_plan = json.loads((root / 'variants' / 'v2_strategy_plan.json').read_text(encoding='utf-8'))
             self.assertEqual(saved_plan['source'], 'llm_planner')
             by_id = {i.strategy_id: i for i in plan.items}
-            self.assertFalse(by_id['V-S2'].expected_alert)
+            self.assertFalse(by_id['S2'].expected_alert)
             # Polarity word 'Safe' sanitized out
-            self.assertNotIn('Safe', by_id['V-S2'].variant_class_name)
-            self.assertEqual(by_id['V-P1'].variant_class_name, 'VarVP1_HelperChain')
-            self.assertFalse(by_id['V-K3'].applicable)
-            self.assertEqual(by_id['V-K3'].mutation_plan, '')
+            self.assertNotIn('Safe', by_id['S2'].variant_class_name)
+            self.assertEqual(by_id['P1'].variant_class_name, 'VarP1_HelperChain')
+            self.assertFalse(by_id['K4'].applicable)
+            self.assertEqual(by_id['K4'].mutation_plan, '')
 
-            # Malformed output -> fallback
-            bad_planner = StrategyPlanner(llm=FakeLLM([AIMessage(content='not valid json')]), output_dir=root)
+            # First malformed JSON -> 1-shot retry succeeds with valid JSON -> source == 'llm_planner_retry'
+            retry_llm = FakeLLM([
+                AIMessage(content='not valid json at all'),
+                AIMessage(content=f'```json\n{valid_resp}\n```'),
+            ])
+            retry_planner = StrategyPlanner(llm=retry_llm, output_dir=root)
+            retry_plan = retry_planner.plan(
+                cve_id='CVE-TEST-1',
+                vulnerability_summary='ZipSlip',
+                seed_buggy_src=buggy_src,
+                seed_fixed_src=fixed_src,
+                fixed_is_pure_deletion=False,
+                mad_hints={'compatible_candidates': {}},
+                orig_target_classes={'A'},
+            )
+            self.assertEqual(retry_llm.calls, 2)
+            saved_retry = json.loads((root / 'variants' / 'v2_strategy_plan.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved_retry['source'], 'llm_planner_retry')
+            self.assertEqual({i.strategy_id: i for i in retry_plan.items}['P1'].variant_class_name, 'VarP1_HelperChain')
+
+            # Two consecutive malformed outputs -> deterministic fallback
+            bad_llm = FakeLLM([
+                AIMessage(content='not valid json'),
+                AIMessage(content='{"broken": true}'),
+            ])
+            bad_planner = StrategyPlanner(llm=bad_llm, output_dir=root)
             fb_plan = bad_planner.plan(
                 cve_id='CVE-TEST-1',
                 vulnerability_summary='ZipSlip',
@@ -590,10 +696,11 @@ class PlannerAndCriticTests(unittest.TestCase):
                 mad_hints={'compatible_candidates': {}},
                 orig_target_classes={'A'},
             )
+            self.assertEqual(bad_llm.calls, 2)
             fb_by_id = {i.strategy_id: i for i in fb_plan.items}
-            self.assertTrue(fb_by_id['V-B1'].applicable)
-            self.assertEqual(fb_by_id['V-B1'].base_side, 'buggy')
-            self.assertFalse(fb_by_id['V-B3'].applicable)
+            self.assertTrue(fb_by_id['B3'].applicable)
+            self.assertEqual(fb_by_id['B3'].base_side, 'buggy')
+            self.assertFalse(fb_by_id['B2'].applicable)
 
     def test_variant_critic_keeps_drops_and_defaults_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -604,16 +711,16 @@ class PlannerAndCriticTests(unittest.TestCase):
             fixed_src.mkdir()
             (buggy_src / 'A.java').write_text('package com.x; public class A {}', encoding='utf-8')
             (fixed_src / 'A.java').write_text('package com.x; public class A {}', encoding='utf-8')
-            u1_file = root / 'VarVS2_Case.java'
-            u2_file = root / 'VarVB2_Case.java'
-            u3_file = root / 'VarVP1_Case.java'
+            u1_file = root / 'VarS2_Case.java'
+            u2_file = root / 'VarB1_Case.java'
+            u3_file = root / 'VarP1_Case.java'
             for f in (u1_file, u2_file, u3_file):
                 f.write_text('package com.x; public class X {}', encoding='utf-8')
 
             critic_json = json.dumps({
                 'verdicts': [
-                    {'strategy_id': 'V-S2', 'verdict': 'KEEP', 'rationale': 'Constant input is genuinely safe.'},
-                    {'strategy_id': 'V-B2', 'verdict': 'DROP', 'rationale': 'Check accidentally blocks all traversal.'},
+                    {'strategy_id': 'S2', 'verdict': 'KEEP', 'rationale': 'Constant input is genuinely safe.'},
+                    {'strategy_id': 'B1', 'verdict': 'DROP', 'rationale': 'Check accidentally blocks all traversal.'},
                 ]
             })
             critic = VariantCritic(llm=FakeLLM([AIMessage(content=critic_json)]), output_dir=root)
@@ -622,14 +729,14 @@ class PlannerAndCriticTests(unittest.TestCase):
                 seed_buggy_src=buggy_src,
                 seed_fixed_src=fixed_src,
                 compiled_units=[
-                    {'strategy_id': 'V-S2', 'base_side': 'buggy', 'expected_alert': False, 'variant_class_name': 'VarVS2_Case', 'source_file': str(u1_file)},
-                    {'strategy_id': 'V-B2', 'base_side': 'fixed', 'expected_alert': True, 'variant_class_name': 'VarVB2_Case', 'source_file': str(u2_file)},
-                    {'strategy_id': 'V-P1', 'base_side': 'buggy', 'expected_alert': True, 'variant_class_name': 'VarVP1_Case', 'source_file': str(u3_file)},
+                    {'strategy_id': 'S2', 'base_side': 'buggy', 'expected_alert': False, 'variant_class_name': 'VarS2_Case', 'source_file': str(u1_file)},
+                    {'strategy_id': 'B1', 'base_side': 'fixed', 'expected_alert': True, 'variant_class_name': 'VarB1_Case', 'source_file': str(u2_file)},
+                    {'strategy_id': 'P1', 'base_side': 'buggy', 'expected_alert': True, 'variant_class_name': 'VarP1_Case', 'source_file': str(u3_file)},
                 ],
             )
-            self.assertEqual(verdicts['V-S2']['verdict'], 'KEEP')
-            self.assertEqual(verdicts['V-B2']['verdict'], 'DROP')
-            self.assertEqual(verdicts['V-P1']['verdict'], 'KEEP')
+            self.assertEqual(verdicts['S2']['verdict'], 'KEEP')
+            self.assertEqual(verdicts['B1']['verdict'], 'DROP')
+            self.assertEqual(verdicts['P1']['verdict'], 'KEEP')
             self.assertTrue((root / 'variants' / 'v2_critic_review.json').is_file())
 
 
@@ -637,8 +744,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
     def test_workspace_backend_isolates_writable_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             backend = BatchVariantWorkspaceBackend(root_dir=tmp, base_side='buggy', virtual_mode=True)
-            self.assertTrue(backend._writable_java_path('/work/variants/from_buggy_src/com/a/VarVS2_Case.java'))
-            self.assertFalse(backend._writable_java_path('/work/variants/from_fixed_src/com/a/VarVB1_Case.java'))
+            self.assertTrue(backend._writable_java_path('/work/variants/from_buggy_src/com/a/VarS2_Case.java'))
+            self.assertFalse(backend._writable_java_path('/work/variants/from_fixed_src/com/a/VarB3_Case.java'))
             self.assertFalse(backend._writable_java_path('/seed_buggy/com/a/Orig.java'))
             self.assertFalse(backend._writable_java_path('/work/variants/from_buggy_src/../escape.java'))
             self.assertFalse(backend._writable_java_path('/work/variants/from_buggy_src/notes.txt'))
@@ -668,8 +775,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                 seed_fixed_src=seed_f,
                 seed_env={'sides': {'buggy': {'javac_path': 'javac'}}},
                 assigned_items=[
-                    {'strategy_id': 'V-K1b', 'mutation_plan': 'Subclass sink'},
-                    {'strategy_id': 'V-P1', 'mutation_plan': 'Add helper method'},
+                    {'strategy_id': 'K2', 'mutation_plan': 'Subclass sink'},
+                    {'strategy_id': 'P1', 'mutation_plan': 'Add helper method'},
                 ],
                 orig_target_classes={'Orig'},
                 deadline=time.time() + 120,
@@ -678,41 +785,41 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
             src_dir = ws / 'work' / 'variants' / 'from_buggy_src' / 'com' / 'demo'
             src_dir.mkdir(parents=True)
 
-            # 1. V-K1b without extends/implements -> FIDELITY_FAILED
-            k1b_file = src_dir / 'VarVK1b_Sub.java'
-            k1b_file.write_text(
-                'package com.demo;\npublic class VarVK1b_Sub { public void run(String x) { System.out.println(x); } }\n',
+            # 1. K2 without extends/implements -> FIDELITY_FAILED
+            k2_file = src_dir / 'VarK2_Sub.java'
+            k2_file.write_text(
+                'package com.demo;\npublic class VarK2_Sub { public void run(String x) { System.out.println(x); } }\n',
                 encoding='utf-8',
             )
-            res_k1b_fail = verifier.verify_unit({
-                'strategy_id': 'V-K1b',
-                'file': 'com/demo/VarVK1b_Sub.java',
-                'class_name': 'VarVK1b_Sub',
-                'targets': [{'file': 'com/demo/VarVK1b_Sub.java', 'class_name': 'VarVK1b_Sub', 'method': 'run'}],
+            res_k2_fail = verifier.verify_unit({
+                'strategy_id': 'K2',
+                'file': 'com/demo/VarK2_Sub.java',
+                'class_name': 'VarK2_Sub',
+                'targets': [{'file': 'com/demo/VarK2_Sub.java', 'class_name': 'VarK2_Sub', 'method': 'run'}],
                 'mutation_summary': 'Test without subclass.',
             })
-            self.assertEqual(res_k1b_fail['result'], 'FIDELITY_FAILED')
-            self.assertTrue(any('V-K1b' in i for i in res_k1b_fail['issues']))
+            self.assertEqual(res_k2_fail['result'], 'FIDELITY_FAILED')
+            self.assertTrue(any('K2' in i for i in res_k2_fail['issues']))
 
-            # 2. V-P1 with single method & no lambda -> FIDELITY_FAILED
-            p1_file = src_dir / 'VarVP1_Chain.java'
+            # 2. P1 with single method & no lambda -> FIDELITY_FAILED
+            p1_file = src_dir / 'VarP1_Chain.java'
             p1_file.write_text(
-                'package com.demo;\npublic class VarVP1_Chain { public void run(String x) { System.out.println(x); } }\n',
+                'package com.demo;\npublic class VarP1_Chain { public void run(String x) { System.out.println(x); } }\n',
                 encoding='utf-8',
             )
             res_p1_fail = verifier.verify_unit({
-                'strategy_id': 'V-P1',
-                'file': 'com/demo/VarVP1_Chain.java',
-                'class_name': 'VarVP1_Chain',
-                'targets': [{'file': 'com/demo/VarVP1_Chain.java', 'class_name': 'VarVP1_Chain', 'method': 'run'}],
+                'strategy_id': 'P1',
+                'file': 'com/demo/VarP1_Chain.java',
+                'class_name': 'VarP1_Chain',
+                'targets': [{'file': 'com/demo/VarP1_Chain.java', 'class_name': 'VarP1_Chain', 'method': 'run'}],
                 'mutation_summary': 'Single method.',
             })
             self.assertEqual(res_p1_fail['result'], 'FIDELITY_FAILED')
 
-            # 3. Valid V-P1 with helper method -> PASS (mocking javac) AND mounts seed_buggy_classes on -cp
+            # 3. Valid P1 with helper method -> PASS (mocking javac) AND mounts seed_buggy_classes on -cp
             (root / 'variants' / 'seed_buggy_classes').mkdir(parents=True, exist_ok=True)
             p1_file.write_text(
-                'package com.demo;\npublic class VarVP1_Chain {\n'
+                'package com.demo;\npublic class VarP1_Chain {\n'
                 '  private String wrap(String s) { return s; }\n'
                 '  public void run(String x) { System.out.println(wrap(x)); }\n}\n',
                 encoding='utf-8',
@@ -726,81 +833,81 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
             with patch('autoql.variant_gen.packed_builder.resolve_classpath_for_sources', return_value=('/tmp/a.jar', {})), \
                  patch('autoql.variant_gen.packed_builder._compile_side', side_effect=fake_compile):
                 res_p1_ok = verifier.verify_unit({
-                    'strategy_id': 'V-P1',
-                    'file': '/work/variants/from_buggy_src/com/demo/VarVP1_Chain.java',
-                    'class_name': 'VarVP1_Chain',
-                    'targets': [{'file': 'com/demo/VarVP1_Chain.java', 'class_name': 'VarVP1_Chain', 'method': 'run'}],
+                    'strategy_id': 'P1',
+                    'file': '/work/variants/from_buggy_src/com/demo/VarP1_Chain.java',
+                    'class_name': 'VarP1_Chain',
+                    'targets': [{'file': 'com/demo/VarP1_Chain.java', 'class_name': 'VarP1_Chain', 'method': 'run'}],
                     'mutation_summary': 'Split through helper method.',
                 })
             self.assertEqual(res_p1_ok['result'], 'PASS')
             self.assertTrue(seen_cps and str(root / 'variants' / 'seed_buggy_classes') in seen_cps[0])
 
-            # 4. Stripping framework annotation (@DataBoundConstructor) on non-V-S1 TP strategy -> FIDELITY_FAILED
+            # 4. Stripping framework annotation (@DataBoundConstructor) on non-S1 TP strategy -> FIDELITY_FAILED
             (seed_b / 'com' / 'demo' / 'Orig.java').write_text(
                 'package com.demo;\npublic class Orig { @DataBoundConstructor public Orig(String s) {} }\n',
                 encoding='utf-8',
             )
             res_strip = verifier.verify_unit({
-                'strategy_id': 'V-P1',
-                'file': 'com/demo/VarVP1_Chain.java',
-                'class_name': 'VarVP1_Chain',
-                'targets': [{'file': 'com/demo/VarVP1_Chain.java', 'class_name': 'VarVP1_Chain', 'method': 'run'}],
+                'strategy_id': 'P1',
+                'file': 'com/demo/VarP1_Chain.java',
+                'class_name': 'VarP1_Chain',
+                'targets': [{'file': 'com/demo/VarP1_Chain.java', 'class_name': 'VarP1_Chain', 'method': 'run'}],
                 'mutation_summary': 'Missing annotation.',
             })
             self.assertEqual(res_strip['result'], 'FIDELITY_FAILED')
             self.assertTrue(any('@DataBoundConstructor' in i for i in res_strip['issues']))
-            self.assertEqual(verifier.pending_strategy_ids(), ['V-K1b'])
-            skip_res = verifier.skip_strategy('V-K1b', 'No extensible class')
+            self.assertEqual(verifier.pending_strategy_ids(), ['K2'])
+            skip_res = verifier.skip_strategy('K2', 'No extensible class')
             self.assertEqual(skip_res['result'], 'SKIPPED')
             self.assertTrue(verifier.all_resolved())
 
     def test_packed_builder_conflict_isolation_and_v2_evaluator_scoring(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            u_tp_file = root / 'VarVK2_Nio.java'
-            u_tn_file = root / 'VarVS2_Const.java'
-            u_clash_file = root / 'VarVS1_Clash.java'
+            u_tp_file = root / 'VarK3_Nio.java'
+            u_tn_file = root / 'VarS2_Const.java'
+            u_clash_file = root / 'VarS1_Clash.java'
             for f in (u_tp_file, u_tn_file, u_clash_file):
                 f.write_text('package com.demo; public class X {}', encoding='utf-8')
 
             units = [
                 {
-                    'strategy_id': 'V-K2',
+                    'strategy_id': 'K3',
                     'strategy_name': 'Sink Cross-Library',
                     'category': 'K',
                     'base_side': 'buggy',
                     'expected_alert': True,
-                    'variant_class_name': 'VarVK2_Nio',
-                    'rel_path': 'com/demo/VarVK2_Nio.java',
+                    'variant_class_name': 'VarK3_Nio',
+                    'rel_path': 'com/demo/VarK3_Nio.java',
                     'source_file': str(u_tp_file),
-                    'targets': [{'file': 'com/demo/VarVK2_Nio.java', 'class_name': 'VarVK2_Nio', 'method': 'writeEntry'}],
-                    'mutation_summary': 'Swapped sink inside VarVK2_Nio to NIO file writer.',
+                    'targets': [{'file': 'com/demo/VarK3_Nio.java', 'class_name': 'VarK3_Nio', 'method': 'writeEntry'}],
+                    'mutation_summary': 'Swapped sink inside VarK3_Nio to NIO file writer.',
                     'cp_entries': ['/cp/common.jar'],
                 },
                 {
-                    'strategy_id': 'V-S2',
+                    'strategy_id': 'S2',
                     'strategy_name': 'Benign Source Control',
                     'category': 'S',
                     'base_side': 'buggy',
                     'expected_alert': False,
-                    'variant_class_name': 'VarVS2_Const',
-                    'rel_path': 'com/demo/VarVS2_Const.java',
+                    'variant_class_name': 'VarS2_Const',
+                    'rel_path': 'com/demo/VarS2_Const.java',
                     'source_file': str(u_tn_file),
-                    'targets': [{'file': 'com/demo/VarVS2_Const.java', 'class_name': 'VarVS2_Const', 'method': 'writeEntry'}],
-                    'mutation_summary': 'Replaced dynamic input in VarVS2_Const with constant literal.',
+                    'targets': [{'file': 'com/demo/VarS2_Const.java', 'class_name': 'VarS2_Const', 'method': 'writeEntry'}],
+                    'mutation_summary': 'Replaced dynamic input in VarS2_Const with constant literal.',
                     'cp_entries': ['/cp/common.jar'],
                 },
                 {
-                    'strategy_id': 'V-S1',
+                    'strategy_id': 'S1',
                     'strategy_name': 'Source Framework Swap',
                     'category': 'S',
                     'base_side': 'buggy',
                     'expected_alert': True,
-                    'variant_class_name': 'VarVS1_Clash',
-                    'rel_path': 'com/demo/VarVS1_Clash.java',
+                    'variant_class_name': 'VarS1_Clash',
+                    'rel_path': 'com/demo/VarS1_Clash.java',
                     'source_file': str(u_clash_file),
-                    'targets': [{'file': 'com/demo/VarVS1_Clash.java', 'class_name': 'VarVS1_Clash', 'method': 'handle'}],
-                    'mutation_summary': 'Replaced entry point in VarVS1_Clash.',
+                    'targets': [{'file': 'com/demo/VarS1_Clash.java', 'class_name': 'VarS1_Clash', 'method': 'handle'}],
+                    'mutation_summary': 'Replaced entry point in VarS1_Clash.',
                     'cp_entries': ['/cp/conflict.jar'],
                 },
             ]
@@ -821,9 +928,9 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
             with patch('autoql.variant_gen.packed_builder._compile_side', side_effect=fake_compile_side):
                 groups = builder._partition_conflict_free_groups(base_side='buggy', units=units)
             db_ids = [g['db_id'] for g in groups]
-            self.assertEqual(db_ids, ['packed_buggy', 'isolated_buggy_v_s1'])
-            self.assertEqual([u['strategy_id'] for u in groups[0]['units']], ['V-K2', 'V-S2'])
-            self.assertEqual([u['strategy_id'] for u in groups[1]['units']], ['V-S1'])
+            self.assertEqual(db_ids, ['packed_buggy', 'isolated_buggy_s1'])
+            self.assertEqual([u['strategy_id'] for u in groups[0]['units']], ['K3', 'S2'])
+            self.assertEqual([u['strategy_id'] for u in groups[1]['units']], ['S1'])
 
             # Now test evaluate_query_on_packed_suite with TP (function hit) + TN (strict file-level hit -> FP)
             qpath = root / 'cand.ql'
@@ -839,19 +946,19 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                         'base_side': 'buggy',
                         'db_path': str(root / 'packed_buggy_db'),
                         'src_root': str(packed_src),
-                        'strategy_ids': ['V-K2', 'V-S2'],
+                        'strategy_ids': ['K3', 'S2'],
                         'callables': [
                             {
-                                'file': 'com/demo/VarVK2_Nio.java',
-                                'class_name': 'VarVK2_Nio',
+                                'file': 'com/demo/VarK3_Nio.java',
+                                'class_name': 'VarK3_Nio',
                                 'method': 'writeEntry',
                                 'signature': 'writeEntry(String)',
                                 'start_line': 5,
                                 'end_line': 12,
                             },
                             {
-                                'file': 'com/demo/VarVS2_Const.java',
-                                'class_name': 'VarVS2_Const',
+                                'file': 'com/demo/VarS2_Const.java',
+                                'class_name': 'VarS2_Const',
                                 'method': 'writeEntry',
                                 'signature': 'writeEntry()',
                                 'start_line': 5,
@@ -861,43 +968,43 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                     }
                 },
                 'strategies': {
-                    'V-K2': {
-                        'strategy_id': 'V-K2',
+                    'K3': {
+                        'strategy_id': 'K3',
                         'category': 'K',
                         'base_side': 'buggy',
                         'expected_alert': True,
                         'status': 'READY',
                         'applicable': True,
                         'db_id': 'packed_buggy',
-                        'file': 'com/demo/VarVK2_Nio.java',
-                        'variant_class_name': 'VarVK2_Nio',
-                        'mutation_summary': 'Swapped sink inside VarVK2_Nio to NIO writer.',
+                        'file': 'com/demo/VarK3_Nio.java',
+                        'variant_class_name': 'VarK3_Nio',
+                        'mutation_summary': 'Swapped sink inside VarK3_Nio to NIO writer.',
                         'resolved_targets': [
                             {
-                                'file': 'com/demo/VarVK2_Nio.java',
-                                'seed_file': 'com/demo/VarVK2_Nio.java',
-                                'class_name': 'VarVK2_Nio',
+                                'file': 'com/demo/VarK3_Nio.java',
+                                'seed_file': 'com/demo/VarK3_Nio.java',
+                                'class_name': 'VarK3_Nio',
                                 'method': 'writeEntry',
                                 'signature': 'writeEntry(String)',
                             }
                         ],
                     },
-                    'V-S2': {
-                        'strategy_id': 'V-S2',
+                    'S2': {
+                        'strategy_id': 'S2',
                         'category': 'S',
                         'base_side': 'buggy',
                         'expected_alert': False,
                         'status': 'READY',
                         'applicable': True,
                         'db_id': 'packed_buggy',
-                        'file': 'com/demo/VarVS2_Const.java',
-                        'variant_class_name': 'VarVS2_Const',
-                        'mutation_summary': 'Replaced source in VarVS2_Const with constant literal.',
+                        'file': 'com/demo/VarS2_Const.java',
+                        'variant_class_name': 'VarS2_Const',
+                        'mutation_summary': 'Replaced source in VarS2_Const with constant literal.',
                         'resolved_targets': [
                             {
-                                'file': 'com/demo/VarVS2_Const.java',
-                                'seed_file': 'com/demo/VarVS2_Const.java',
-                                'class_name': 'VarVS2_Const',
+                                'file': 'com/demo/VarS2_Const.java',
+                                'seed_file': 'com/demo/VarS2_Const.java',
+                                'class_name': 'VarS2_Const',
                                 'method': 'writeEntry',
                                 'signature': 'writeEntry()',
                             }
@@ -906,14 +1013,14 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                 },
             }
 
-            # Fake SARIF: misses V-K2 (FN), and hits line 20 (helper line outside writeEntry) in VarVS2_Const.java -> strict file-level FP!
+            # Fake SARIF: misses K3 (FN), and hits line 20 (helper line outside writeEntry) in VarS2_Const.java -> strict file-level FP!
             fake_sarif = {
                 'runs': [{
                     'results': [{
                         'message': {'text': 'Spurious alert'},
                         'locations': [{
                             'physicalLocation': {
-                                'artifactLocation': {'uri': 'com/demo/VarVS2_Const.java'},
+                                'artifactLocation': {'uri': 'com/demo/VarS2_Const.java'},
                                 'region': {'startLine': 20},
                             }
                         }],
@@ -939,22 +1046,22 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
             self.assertEqual(ev['passed_tn_variants'], 0)
             self.assertEqual(ev['total_tn_variants'], 1)
             self.assertFalse(ev['all_variants_passed'])
-            self.assertEqual(ev['strategies']['V-K2']['failure_kind'], 'FN')
-            self.assertEqual(ev['strategies']['V-S2']['failure_kind'], 'FP')
+            self.assertEqual(ev['strategies']['K3']['failure_kind'], 'FN')
+            self.assertEqual(ev['strategies']['S2']['failure_kind'], 'FP')
             # Sanitization: variant class names & helper method names MUST NOT leak into feedback; no hardcoded sinkNode(sink, "...") answers
-            self.assertNotIn('VarVK2_Nio', ev['feedback'])
-            self.assertNotIn('VarVS2_Const', ev['feedback'])
+            self.assertNotIn('VarK3_Nio', ev['feedback'])
+            self.assertNotIn('VarS2_Const', ev['feedback'])
             self.assertNotIn('writeEntry', ev['feedback'])
             self.assertNotIn('sinkNode(sink,', ev['feedback'])
 
-            # Passing SARIF: hits target method line 8 of VarVK2_Nio.java, 0 alerts in VarVS2_Const.java -> 2/2 PASS
+            # Passing SARIF: hits target method line 8 of VarK3_Nio.java, 0 alerts in VarS2_Const.java -> 2/2 PASS
             pass_sarif = {
                 'runs': [{
                     'results': [{
                         'message': {'text': 'Real hit'},
                         'locations': [{
                             'physicalLocation': {
-                                'artifactLocation': {'uri': 'com/demo/VarVK2_Nio.java'},
+                                'artifactLocation': {'uri': 'com/demo/VarK3_Nio.java'},
                                 'region': {'startLine': 8},
                             }
                         }],
@@ -982,47 +1089,47 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
     def test_packed_builder_build_resolves_targets_and_rejects_stub_tp(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            u_ok = root / 'VarVP1_Ok.java'
-            u_stub = root / 'VarVK2_Stub.java'
-            u_tn = root / 'VarVB1_Guard.java'
+            u_ok = root / 'VarP1_Ok.java'
+            u_stub = root / 'VarK3_Stub.java'
+            u_tn = root / 'VarB3_Guard.java'
             for f in (u_ok, u_stub, u_tn):
                 f.write_text('package com.demo; public class X {}', encoding='utf-8')
 
             approved = [
                 {
-                    'strategy_id': 'V-P1',
+                    'strategy_id': 'P1',
                     'strategy_name': 'Interprocedural',
                     'category': 'P',
                     'base_side': 'buggy',
                     'expected_alert': True,
-                    'variant_class_name': 'VarVP1_Ok',
-                    'rel_path': 'com/demo/VarVP1_Ok.java',
+                    'variant_class_name': 'VarP1_Ok',
+                    'rel_path': 'com/demo/VarP1_Ok.java',
                     'source_file': str(u_ok),
-                    'targets': [{'file': 'com/demo/VarVP1_Ok.java', 'class_name': 'VarVP1_Ok', 'method': 'run'}],
+                    'targets': [{'file': 'com/demo/VarP1_Ok.java', 'class_name': 'VarP1_Ok', 'method': 'run'}],
                     'cp_entries': [],
                 },
                 {
-                    'strategy_id': 'V-K2',
+                    'strategy_id': 'K3',
                     'strategy_name': 'Sink Swap',
                     'category': 'K',
                     'base_side': 'buggy',
                     'expected_alert': True,
-                    'variant_class_name': 'VarVK2_Stub',
-                    'rel_path': 'com/demo/VarVK2_Stub.java',
+                    'variant_class_name': 'VarK3_Stub',
+                    'rel_path': 'com/demo/VarK3_Stub.java',
                     'source_file': str(u_stub),
-                    'targets': [{'file': 'com/demo/VarVK2_Stub.java', 'class_name': 'VarVK2_Stub', 'method': 'run'}],
+                    'targets': [{'file': 'com/demo/VarK3_Stub.java', 'class_name': 'VarK3_Stub', 'method': 'run'}],
                     'cp_entries': [],
                 },
                 {
-                    'strategy_id': 'V-B1',
+                    'strategy_id': 'B3',
                     'strategy_name': 'Equiv Defense',
                     'category': 'B',
                     'base_side': 'fixed',
                     'expected_alert': False,
-                    'variant_class_name': 'VarVB1_Guard',
-                    'rel_path': 'com/demo/VarVB1_Guard.java',
+                    'variant_class_name': 'VarB3_Guard',
+                    'rel_path': 'com/demo/VarB3_Guard.java',
                     'source_file': str(u_tn),
-                    'targets': [{'file': 'com/demo/VarVB1_Guard.java', 'class_name': 'VarVB1_Guard', 'method': 'run'}],
+                    'targets': [{'file': 'com/demo/VarB3_Guard.java', 'class_name': 'VarB3_Guard', 'method': 'run'}],
                     'cp_entries': [],
                 },
             ]
@@ -1031,8 +1138,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                 if 'buggy' in str(db_dir):
                     return [
                         {
-                            'file': 'com/demo/VarVP1_Ok.java',
-                            'class_name': 'VarVP1_Ok',
+                            'file': 'com/demo/VarP1_Ok.java',
+                            'class_name': 'VarP1_Ok',
                             'method': 'run',
                             'signature': 'run(String)',
                             'start_line': 3,
@@ -1040,8 +1147,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                             'body_status': 'non_trivial',
                         },
                         {
-                            'file': 'com/demo/VarVK2_Stub.java',
-                            'class_name': 'VarVK2_Stub',
+                            'file': 'com/demo/VarK3_Stub.java',
+                            'class_name': 'VarK3_Stub',
                             'method': 'run',
                             'signature': 'run(String)',
                             'start_line': 3,
@@ -1051,8 +1158,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                     ]
                 return [
                     {
-                        'file': 'com/demo/VarVB1_Guard.java',
-                        'class_name': 'VarVB1_Guard',
+                        'file': 'com/demo/VarB3_Guard.java',
+                        'class_name': 'VarB3_Guard',
                         'method': 'run',
                         'signature': 'run(String)',
                         'start_line': 3,
@@ -1074,18 +1181,18 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
 
             self.assertEqual(suite['suite_version'], 'v2_packed')
             self.assertEqual(set(suite['databases'].keys()), {'packed_buggy', 'packed_fixed'})
-            self.assertEqual(suite['strategies']['V-P1']['status'], 'READY')
-            self.assertEqual(suite['strategies']['V-B1']['status'], 'READY')
+            self.assertEqual(suite['strategies']['P1']['status'], 'READY')
+            self.assertEqual(suite['strategies']['B3']['status'], 'READY')
             # Stub TP target must be rejected!
-            self.assertEqual(suite['strategies']['V-K2']['status'], 'BUILD_FAILED')
-            self.assertIn('stub body', suite['strategies']['V-K2']['error'])
-            self.assertEqual(set(suite['ready_strategies']), {'V-P1', 'V-B1'})
+            self.assertEqual(suite['strategies']['K3']['status'], 'BUILD_FAILED')
+            self.assertIn('stub body', suite['strategies']['K3']['error'])
+            self.assertEqual(set(suite['ready_strategies']), {'P1', 'B3'})
 
     def test_overloaded_methods_resolve_by_file_class_method_without_signature(self):
         callables = [
             {
-                'file': 'com/demo/VarVB2_FakeGuard.java',
-                'class_name': 'VarVB2_FakeGuard',
+                'file': 'com/demo/VarB1_FakeGuard.java',
+                'class_name': 'VarB1_FakeGuard',
                 'method': 'unpackArchive',
                 'signature': 'unpackArchive(java.util.jar.JarFile,java.io.File)',
                 'start_line': 5,
@@ -1093,8 +1200,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                 'body_status': 'non_trivial',
             },
             {
-                'file': 'com/demo/VarVB2_FakeGuard.java',
-                'class_name': 'VarVB2_FakeGuard',
+                'file': 'com/demo/VarB1_FakeGuard.java',
+                'class_name': 'VarB1_FakeGuard',
                 'method': 'unpackArchive',
                 'signature': 'unpackArchive(java.util.jar.JarFile,java.io.File,java.io.FileFilter)',
                 'start_line': 10,
@@ -1106,8 +1213,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
         # Without signature: matches all same-name overloads in the class (aligning with Evaluator)
         res_all = resolve_variant_target(
             VariantTarget(
-                file='com/demo/VarVB2_FakeGuard.java',
-                class_name='VarVB2_FakeGuard',
+                file='com/demo/VarB1_FakeGuard.java',
+                class_name='VarB1_FakeGuard',
                 method='unpackArchive',
             ),
             callables,
@@ -1121,8 +1228,8 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
         # With explicit signature: still narrows to the exact single overload
         res_sig = resolve_variant_target(
             VariantTarget(
-                file='com/demo/VarVB2_FakeGuard.java',
-                class_name='VarVB2_FakeGuard',
+                file='com/demo/VarB1_FakeGuard.java',
+                class_name='VarB1_FakeGuard',
                 method='unpackArchive',
                 signature='unpackArchive(JarFile,File,FileFilter)',
             ),
@@ -1137,33 +1244,33 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
         # End-to-end PackedVariantDBBuilder accepts overloaded TP & TN units without signature
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            src_tp = root / 'VarVB2_FakeGuard.java'
-            src_tp.write_text('package com.demo; class VarVB2_FakeGuard {}', encoding='utf-8')
-            src_tn = root / 'VarVB3_Guard.java'
-            src_tn.write_text('package com.demo; class VarVB3_Guard {}', encoding='utf-8')
+            src_tp = root / 'VarB1_FakeGuard.java'
+            src_tp.write_text('package com.demo; class VarB1_FakeGuard {}', encoding='utf-8')
+            src_tn = root / 'VarB3_Guard.java'
+            src_tn.write_text('package com.demo; class VarB3_Guard {}', encoding='utf-8')
             approved = [
                 {
-                    'strategy_id': 'V-B2',
+                    'strategy_id': 'B1',
                     'strategy_name': 'Flawed Sanitizer',
                     'category': 'B',
                     'base_side': 'buggy',
                     'expected_alert': True,
-                    'variant_class_name': 'VarVB2_FakeGuard',
-                    'rel_path': 'com/demo/VarVB2_FakeGuard.java',
+                    'variant_class_name': 'VarB1_FakeGuard',
+                    'rel_path': 'com/demo/VarB1_FakeGuard.java',
                     'source_file': str(src_tp),
-                    'targets': [{'file': 'com/demo/VarVB2_FakeGuard.java', 'class_name': 'VarVB2_FakeGuard', 'method': 'unpackArchive'}],
+                    'targets': [{'file': 'com/demo/VarB1_FakeGuard.java', 'class_name': 'VarB1_FakeGuard', 'method': 'unpackArchive'}],
                     'cp_entries': [],
                 },
                 {
-                    'strategy_id': 'V-B3',
-                    'strategy_name': 'Multi-Step Sanitizer',
+                    'strategy_id': 'B3',
+                    'strategy_name': 'Alternative Valid Defense',
                     'category': 'B',
                     'base_side': 'fixed',
                     'expected_alert': False,
-                    'variant_class_name': 'VarVB3_Guard',
-                    'rel_path': 'com/demo/VarVB3_Guard.java',
+                    'variant_class_name': 'VarB3_Guard',
+                    'rel_path': 'com/demo/VarB3_Guard.java',
                     'source_file': str(src_tn),
-                    'targets': [{'file': 'com/demo/VarVB3_Guard.java', 'class_name': 'VarVB3_Guard', 'method': 'unpackArchive'}],
+                    'targets': [{'file': 'com/demo/VarB3_Guard.java', 'class_name': 'VarB3_Guard', 'method': 'unpackArchive'}],
                     'cp_entries': [],
                 },
             ]
@@ -1172,7 +1279,7 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                 if 'buggy' in str(db_dir):
                     return callables
                 return [
-                    {**c, 'file': 'com/demo/VarVB3_Guard.java', 'class_name': 'VarVB3_Guard'}
+                    {**c, 'file': 'com/demo/VarB3_Guard.java', 'class_name': 'VarB3_Guard'}
                     for c in callables
                 ]
 
@@ -1187,11 +1294,11 @@ class PackedBuilderAndEvaluatorTests(unittest.TestCase):
                  patch('autoql.variant_gen.packed_builder._query_db_callables', side_effect=fake_callables):
                 suite = builder.build(approved_units=approved, skipped_records={})
 
-            self.assertEqual(suite['strategies']['V-B2']['status'], 'READY')
-            self.assertEqual(suite['strategies']['V-B3']['status'], 'READY')
-            self.assertEqual(len(suite['strategies']['V-B2']['resolved_targets']), 2)
-            self.assertEqual(len(suite['strategies']['V-B3']['resolved_targets']), 2)
-            self.assertEqual(set(suite['ready_strategies']), {'V-B2', 'V-B3'})
+            self.assertEqual(suite['strategies']['B1']['status'], 'READY')
+            self.assertEqual(suite['strategies']['B3']['status'], 'READY')
+            self.assertEqual(len(suite['strategies']['B1']['resolved_targets']), 2)
+            self.assertEqual(len(suite['strategies']['B3']['resolved_targets']), 2)
+            self.assertEqual(set(suite['ready_strategies']), {'B1', 'B3'})
 
 
 class GuardPromptAndGraphV2Tests(unittest.TestCase):
@@ -1320,7 +1427,7 @@ class GuardPromptAndGraphV2Tests(unittest.TestCase):
                             'total_tn_variants': 2,
                             'all_variants_passed': False,
                             'request_semantic_repair': True,
-                            'repair_feedback': 'Fix V-K2.',
+                            'repair_feedback': 'Fix K3.',
                             'seed_alignment': {'status': 'anchor_aligned'},
                             'variant_generation': {'status': 'completed'},
                             'four_dim_evaluation': {'dimensions': {}},
@@ -1420,7 +1527,7 @@ class GuardPromptAndGraphV2Tests(unittest.TestCase):
                         'total_tn_variants': 2,
                         'all_variants_passed': False,
                         'request_semantic_repair': True,
-                        'repair_feedback': 'Fix V-B1.',
+                        'repair_feedback': 'Fix B3.',
                         'seed_alignment': {'status': 'anchor_aligned'},
                         'variant_generation': {'status': 'completed'},
                         'four_dim_evaluation': {'dimensions': {}},

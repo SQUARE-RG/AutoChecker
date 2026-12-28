@@ -6,9 +6,9 @@
 | 1 | `introduction.tex` | Introduction | ~1.6 页 | ✅Ready（末期需与第 4 章术语对齐） | 🗂️Queued（待补实验结论段） |
 | 2 | `background.tex` | Motivating Example | ~1.5 页 | ✅Ready（矢量图 `motivating_example-v3.pdf` 与文字均已定稿审校） | / |
 | 3 | `strategies.tex` | Problem Formulation & Principled Variant Strategies | ~2.2 页 | ✅Ready（3.1 精简 + 3.2 合并表 2 与 4 维概括已完成） | / |
-| 4 | `approach.tex` | The AutoQL Framework | ~3.5 页 | 📝In Progress（已按 3 阶段 × 4 Agent 框架重构，矢量架构图 `autoql_overview-v2.pdf` 已生成，待终审） | / |
-| 5 | `experimental_design.tex` | Experimental Design | ~1.5 页 | 🗂️Queued（待敲定数据集筛选准则、RQ1–RQ4、Baselines、指标） | / |
-| 6 | `results.tex` | Results | ~3.5 页 | / | 🧪Blocked（等待全量实验、消融、变体人工抽检结果） |
+| 4 | `approach.tex` | The AutoQL Framework | ~3.0 页 | 📝In Progress（已精简为 3 阶段 × 3 Agent 聚焦变体核心，矢量图 `autoql_overview-v2.pdf` 同步更新，待终审） | / |
+| 5 | `experimental_design.tex` | Experimental Design | ~1.5 页 | 📝In Progress（RQ1–RQ4、筛选准则表 Table 3、Baselines、评测协议与超参数对齐初稿已完成，待人工审校与补数） | 🗂️Queued（待填最终筛选计数、模型 ID 与 ChainVul 引用） |
+| 6 | `results.tex` | Results | ~3.5 页 | 📝In Progress（RQ1–RQ4 完整结构与 6 张核心结果表 Table 4–9 已设计定型，待人工审校） | 🧪Blocked（等待全量实验、消融、最新版仓库审计与变体人工抽检结果填入 `\tbd{}`） |
 | 7 | `threats_to_validity.tex` | Discussion & Threats to Validity | ~0.8 页 | 🕛Scheduled（含适用边界与失效归因讨论） | 🧪Blocked（结合实验失败案例补充） |
 | 8 | `related_work.tex` | Related Work | ~0.8 页 | 🕛Scheduled（规则合成 / LLM 漏洞分析 / 变体与蜕变测试） | / |
 | 9 | `conclusion.tex` + `data_availability.tex` | Conclusion & Data Availability | ~0.4 页 | 🕛Scheduled（保守计入 18 页内） | 🧪Blocked（待补核心结论数字与匿名 Artifact 链接） |

@@ -27,14 +27,12 @@ from .nodes import validate_query_text
 JAVA_DOC_COLLECTIONS = (
     'java_codeql_stdlib',
     'java_codeql_language_guides',
-    'java_codeql_local_queries',
     'codeql_ql_reference',
 )
 
 JAVA_DOC_GROUPS = (
     (('java_codeql_stdlib',), 2, 2),
     (('java_codeql_language_guides', 'codeql_ql_reference'), 2, 1),
-    (('java_codeql_local_queries',), 3, 1),
 )
 
 
@@ -105,7 +103,7 @@ class RetrievalContext:
                 return query
         return None
 
-    def summaries(self, limit: int = 8) -> str:
+    def summaries(self, limit: int = 20) -> str:
         selected = list(self.entries.items())[:limit]
         if not selected:
             return '(none; call search_docs when documentation is needed)'
@@ -177,14 +175,15 @@ class RetrievalContext:
     def tools(self):
         @tool
         def search_docs(queries: str | list[str]) -> str:
-            """Search the Java CodeQL ChromaDB collections.
+            """Search the Java CodeQL API & guide documentation collections.
 
             Pass up to the configured limit of concise English searches in one
-            call. Use it for Java CodeQL APIs/signatures, existing source/sink
-            models or official queries, and data-flow/query authoring guides.
-            Each query returns at most four diverse results: two standard
-            library documents, one language-guide/QL-reference document, and
-            one local-query example.
+            call. Use it for Java CodeQL stdlib API descriptions, QL language
+            reference rules, and data-flow/query authoring guides.
+            Each query returns up to three concise results (two standard library
+            docs and one language-guide/QL-reference doc). For exact `.qll`
+            library source definitions, signatures, or BarrierGuard/Sanitizer
+            examples, prefer ``search_codeql_lib`` and ``read_codeql_lib``.
             Example: {"queries": ["TaintTracking Global ConfigSig",
             "MethodCall getArgument"]}. Results are cached by the exact query;
             repeated Chroma chunks are not sent twice.
@@ -245,6 +244,14 @@ class EvidenceAstContext:
             return self.cache[evidence_id]
 
         destination = self.output / 'evidence_ast' / f'{evidence_id}-full.txt'
+        if destination.is_file():
+            try:
+                cached_text = destination.read_text(encoding='utf-8')
+            except OSError:
+                cached_text = ''
+            if cached_text.strip():
+                self.cache[evidence_id] = cached_text
+                return cached_text
         try:
             self.extractor(
                 self.output, evidence_id, destination,

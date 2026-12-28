@@ -47,12 +47,23 @@ Use the available tools when AST structure or CodeQL API usage is uncertain. Kee
     Example:
 get_evidence_ast({"evidence_ids": ["E1", "E2"]})
 
--  search_docs: Search Java CodeQL documentation and examples for relevant APIs, predicates, modules, or usage patterns when the required API is unclear.
+-  search_docs: Search Java CodeQL API & guide documentation for concepts, stdlib descriptions, or QL reference rules when uncertain.
    Example:
 search_docs({"queries": [
   "asExpr",
   "localFlowStep"
 ]})
+
+-  search_codeql_lib (when available): Fast, declaration-aware search across local CodeQL Java standard library `.qll` files (e.g. `Guards.qll`, `DataFlowUtil.qll`, `FlowSources.qll`, `PathSanitizer.qll`) when you do not yet know which file/line defines a symbol or idiom. Returns complete short declarations (<= 30 lines) directly, or exact `Lstart-Lend` hints for longer ones.
+   Example:
+search_codeql_lib({"queries": [
+  "BarrierGuard<",
+  "guardChecksSig"
+]})
+
+-  read_codeql_lib (when available): Read a specific `.qll` file returned by `search_codeql_lib` either by exact line slice (`mode="code"`, up to 150 lines) or by symbol outline (`mode="outline"`, lists all classes/predicates and line ranges in a large file).
+   Example:
+read_codeql_lib({"path": "java-all:semmle/code/java/controlflow/Guards.qll", "mode": "outline"})
 
 - get_doc_detail: Retrieve the full cached documentation for known queries from RETRIEVAL HISTORY.
    if RETRIEVAL HISTORY contains:
@@ -109,7 +120,7 @@ For each error:
 1. locate the implicated query code (use `read_query(start_line, end_line)` to inspect lines cited in the diagnostics);
 2. determine whether the problem is syntax, typing, imports, predicates, or API usage;
 3. apply a targeted fix using `edit_query(old_string, new_string)` (avoid rewriting hundreds of untouched lines unless a full rewrite via `write_query` is genuinely required).
-Use `get_evidence_ast` only when the relevant AST structure is unclear, and `search_docs` / `get_doc_detail` when CodeQL API usage needs verification.
+Use `get_evidence_ast` only when the relevant AST structure is unclear, and `search_codeql_lib`/`read_codeql_lib` or `search_docs`/`get_doc_detail` when CodeQL API signatures or library usage need verification.
 After addressing the reported diagnostics in `draft.ql`, call `check_query()` (when available) to confirm 0 errors, then stop calling tools and reply `SUBMIT`.
 
 # Tools Usage
@@ -117,12 +128,23 @@ After addressing the reported diagnostics in `draft.ql`, call `check_query()` (w
     Example:
 get_evidence_ast({"evidence_ids": ["E1", "E2"]})
 
--  search_docs: Search Java CodeQL documentation and examples for relevant APIs, predicates, modules, or usage patterns when the required API is unclear.
+-  search_docs: Search Java CodeQL API & guide documentation for concepts, stdlib descriptions, or QL reference rules when uncertain.
    Example:
 search_docs({"queries": [
   "asExpr",
   "localFlowStep"
 ]})
+
+-  search_codeql_lib (when available): Fast, declaration-aware search across local CodeQL Java standard library `.qll` files (e.g. `Guards.qll`, `DataFlowUtil.qll`, `FlowSources.qll`, `PathSanitizer.qll`) when you do not yet know which file/line defines a symbol or idiom. Returns complete short declarations (<= 30 lines) directly, or exact `Lstart-Lend` hints for longer ones.
+   Example:
+search_codeql_lib({"queries": [
+  "BarrierGuard<",
+  "guardChecksSig"
+]})
+
+-  read_codeql_lib (when available): Read a specific `.qll` file returned by `search_codeql_lib` either by exact line slice (`mode="code"`, up to 150 lines) or by symbol outline (`mode="outline"`, lists all classes/predicates and line ranges in a large file).
+   Example:
+read_codeql_lib({"path": "java-all:semmle/code/java/controlflow/Guards.qll", "mode": "outline"})
 
 - get_doc_detail: Retrieve the full cached documentation for known queries from RETRIEVAL HISTORY.
    if RETRIEVAL HISTORY contains:
@@ -207,12 +229,23 @@ Return a complete query using valid Java CodeQL syntax and APIs.
     Example:
 get_evidence_ast({"evidence_ids": ["E1", "E2"]})
 
--  search_docs: Search Java CodeQL documentation and examples for relevant APIs, predicates, modules, or usage patterns when the required API is unclear.
+-  search_docs: Search Java CodeQL API & guide documentation for concepts, stdlib descriptions, or QL reference rules when uncertain.
    Example:
 search_docs({"queries": [
   "asExpr",
   "localFlowStep"
 ]})
+
+-  search_codeql_lib (when available): Fast, declaration-aware search across local CodeQL Java standard library `.qll` files (e.g. `Guards.qll`, `DataFlowUtil.qll`, `FlowSources.qll`, `PathSanitizer.qll`) when you do not yet know which file/line defines a symbol or idiom. Returns complete short declarations (<= 30 lines) directly, or exact `Lstart-Lend` hints for longer ones.
+   Example:
+search_codeql_lib({"queries": [
+  "BarrierGuard<",
+  "guardChecksSig"
+]})
+
+-  read_codeql_lib (when available): Read a specific `.qll` file returned by `search_codeql_lib` either by exact line slice (`mode="code"`, up to 150 lines) or by symbol outline (`mode="outline"`, lists all classes/predicates and line ranges in a large file).
+   Example:
+read_codeql_lib({"path": "java-all:semmle/code/java/controlflow/Guards.qll", "mode": "outline"})
 
 - get_doc_detail: Retrieve the full cached documentation for known queries from Retrieval history.
    if Retrieval history contains:
@@ -287,12 +320,23 @@ Return a complete query using valid Java CodeQL syntax and APIs.
     Example:
 get_evidence_ast({"evidence_ids": ["E1", "E2"]})
 
--  search_docs: Search Java CodeQL documentation and examples for relevant APIs, predicates, modules, or usage patterns when the required API is unclear.
+-  search_docs: Search Java CodeQL API & guide documentation for concepts, stdlib descriptions, or QL reference rules when uncertain.
    Example:
 search_docs({"queries": [
   "asExpr",
   "localFlowStep"
 ]})
+
+-  search_codeql_lib (when available): Fast, declaration-aware search across local CodeQL Java standard library `.qll` files (e.g. `Guards.qll`, `DataFlowUtil.qll`, `FlowSources.qll`, `PathSanitizer.qll`) when you do not yet know which file/line defines a symbol or idiom. Returns complete short declarations (<= 30 lines) directly, or exact `Lstart-Lend` hints for longer ones.
+   Example:
+search_codeql_lib({"queries": [
+  "BarrierGuard<",
+  "guardChecksSig"
+]})
+
+-  read_codeql_lib (when available): Read a specific `.qll` file returned by `search_codeql_lib` either by exact line slice (`mode="code"`, up to 150 lines) or by symbol outline (`mode="outline"`, lists all classes/predicates and line ranges in a large file).
+   Example:
+read_codeql_lib({"path": "java-all:semmle/code/java/controlflow/Guards.qll", "mode": "outline"})
 
 - get_doc_detail: Retrieve the full cached documentation for known queries from Retrieval history.
    if Retrieval history contains:

@@ -587,10 +587,12 @@ class GraphTests(unittest.TestCase):
                 SimpleNamespace(evaluate=lambda *args: {'verified': True}),
                 limits)
             self.assertEqual(result['final_status'], 'query_verified')
-            self.assertIn('search_docs', llm.seen_tools[0])
-            self.assertIn('search_docs', llm.seen_tools[1])
-            self.assertNotIn('search_docs', llm.seen_tools[2])
+            # Task 5 KV-Cache invariant: tools schema stays identical on every turn
+            self.assertEqual(llm.seen_tools[0], llm.seen_tools[1])
+            self.assertEqual(llm.seen_tools[0], llm.seen_tools[2])
+            self.assertIn('search_docs', llm.seen_tools[2])
             self.assertIn('edit_query', llm.seen_tools[2])
+            self.assertIn('Retrieval phase closed', llm.seen[2][-1].content)
             self.assertEqual(result['retrieval_tool_calls'], 3)
 
     def test_default_attempt_reserves_five_turns_for_write_check_fix_recheck_submit(self):
@@ -657,11 +659,67 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(result['compile_repairs'], 0)
             self.assertEqual(compiler.compile_calls, 1)
             self.assertEqual(lsp.checks, 2)
-            # Turns 1..9 (index 0..8) had retrieval; Turn 10 (index 9) closed retrieval with 5 turns remaining
-            self.assertIn('search_docs', llm.seen_tools[8])
-            self.assertNotIn('search_docs', llm.seen_tools[9])
+            # KV-Cache invariant: tool list never mutates across retrieval or close-out turns,
+            # while Turn 10 (index 9) closes retrieval via reminder + runtime soft-refusal.
+            self.assertTrue(all(t == llm.seen_tools[0] for t in llm.seen_tools))
+            self.assertIn('search_docs', llm.seen_tools[9])
             self.assertIn('5 turn(s) remaining', llm.seen[9][-1].content)
             self.assertIn('4 turn(s) remaining', llm.seen[10][-1].content)
+
+    def test_stage1_fixed_tools_soft_refuses_retrieval_after_closeout_and_emits_countdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='oldcommit', fix_commit='newcommit',
+                cve_id='private-label', buggy_db_path='old', fixed_db_path='new')
+
+            ql = QUERY.strip().removeprefix('query_code:').strip().removeprefix('```query').removesuffix('```').strip()
+
+            class Compiler:
+                pack = root / 'ql'
+                def compile(self, *args):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+                def analyze(self, *args):
+                    return {'runs': []}, {'returncode': 0}
+
+            search_calls = []
+            retrieval = RetrievalContext(root, Limits(query_model_calls_per_attempt=5))
+            retrieval.search = lambda q: (search_calls.append(q) or '### Search: ok\ndoc content')
+
+            # max_calls=5 -> draft_reserve=2 -> retrieval_close_at=3 (turns 0,1,2 open; turns 3,4 closed)
+            limits = Limits(query_model_calls_per_attempt=5)
+            llm = FakeLLM([
+                # Turn 0 (calls->1): 2 retrieval turns left -> countdown watermark!
+                AIMessage(content='', tool_calls=[{'id': 's1', 'name': 'search_docs', 'args': {'queries': ['q1']}}]),
+                # Turn 1 (calls->2): 1 retrieval turn left -> countdown watermark!
+                AIMessage(content='', tool_calls=[{'id': 's2', 'name': 'search_docs', 'args': {'queries': ['q2']}}]),
+                # Turn 2 (calls->3): 0 retrieval turns left (last open retrieval turn)
+                AIMessage(content='', tool_calls=[{'id': 's3', 'name': 'search_docs', 'args': {'queries': ['q3']}}]),
+                # Turn 3 (calls=3 >= retrieval_close_at=3): model disobeys and tries search_docs -> soft-refused!
+                AIMessage(content='', tool_calls=[{'id': 's4', 'name': 'search_docs', 'args': {'queries': ['q4_blocked']}}]),
+                # Turn 4 (calls=4, final turn): model writes draft.ql -> auto-extracted & compiled!
+                AIMessage(content='', tool_calls=[{'id': 'w1', 'name': 'write_query', 'args': {'query_code': ql}}]),
+            ])
+            result = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm, retrieval, Compiler(),
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}),
+                limits)
+            self.assertEqual(result['final_status'], 'query_verified')
+            # Exact same tool schema passed on all 5 turns (preserves KV-Cache prefix)
+            self.assertEqual(len(llm.seen_tools), 5)
+            self.assertTrue(all(t == llm.seen_tools[0] for t in llm.seen_tools))
+            # Only the 3 open retrieval calls hit the backend; Turn 3's search_docs was soft-refused!
+            self.assertEqual(len(search_calls), 3)
+            self.assertEqual(result['retrieval_tool_calls'], 3)
+            # Countdown watermarks appeared after turns 0 and 1
+            self.assertIn('2 retrieval turn(s) remaining', llm.seen[1][-1].content)
+            self.assertIn('1 retrieval turn(s) remaining', llm.seen[2][-1].content)
+            # Turn 3's tool response was a soft-refusal (turn 4 saw ToolMessage + close-out HumanMessage)
+            soft_refusal_msgs = [m.content for m in llm.seen[4] if 'was not executed' in str(m.content)]
+            self.assertEqual(len(soft_refusal_msgs), 1)
+            self.assertIn('Tool `search_docs` was not executed', soft_refusal_msgs[0])
 
 
 if __name__ == '__main__':

@@ -53,7 +53,7 @@ class SingleVariantUnitSpec(BaseModel):
     strategy_id: str = Field(min_length=1)
     file: str = Field(
         min_length=1,
-        description='Relative .java path under from_<side>_src, e.g. com/pkg/VarVK2_NioWriter.java',
+        description='Relative .java path under from_<side>_src, e.g. com/pkg/VarK3_NioWriter.java',
     )
     class_name: str = Field(min_length=1, description='Neutral public class name matching filename')
     targets: list[VariantTarget] = Field(
@@ -99,7 +99,7 @@ Follow these steps strictly in order:
 For each assigned strategy item, write ONE `.java` file at `{src_dir}<orig_pkg_dirs>/<variant_class_name>.java` following these strict rules:
 1. **Preserve Original Package, Framework Contracts & Minimal Footprint**:
    - Keep the EXACT original `package` declaration and directory structure so pre-compiled package-private repository classes and seed framework stubs (`seed_<side>_classes`) resolve cleanly on `-cp`.
-   - **CRITICAL**: Unless the assigned strategy is `V-S1` (explicitly swapping the source framework) or `V-S2` (constant benign input), **ALWAYS preserve the seed's framework entry-point annotations, supertypes/interfaces, and entry-point instantiation/call structure** (e.g., `@DataBoundConstructor`, `@DataBoundSetter`, `@RequestMapping`, `extends BuildWrapper`, `implements Serializable`, and any collaborator instantiation/call chain). Pre-compiled seed stub classes are ALREADY mounted on `-cp` — NEVER delete framework annotations or supertypes just to work around an import error!
+   - **CRITICAL**: Unless the assigned strategy is `S1` (explicitly swapping the source framework) or `S2` (constant benign input), **ALWAYS preserve the seed's framework entry-point annotations, supertypes/interfaces, and entry-point instantiation/call structure** (e.g., `@DataBoundConstructor`, `@DataBoundSetter`, `@RequestMapping`, `extends BuildWrapper`, `implements Serializable`, and any collaborator instantiation/call chain). Pre-compiled seed stub classes are ALREADY mounted on `-cp` — NEVER delete framework annotations or supertypes just to work around an import error!
    - Never copy unrelated supporting classes from `-cp` into `{src_dir}`.
 2. **Neutral Naming (No Hardcoding, No Polarity Leakage)**:
    - Use the exact assigned `variant_class_name` as the top-level `public class` name (matching `<variant_class_name>.java`).
@@ -107,10 +107,10 @@ For each assigned strategy item, write ONE `.java` file at `{src_dir}<orig_pkg_d
    - **NEVER** include polarity-leaking words (`Buggy`, `Fixed`, `Vuln`, `Patched`, `Safe`, `Unsafe`, `Good`, `Bad`, `Flawed`, `Benign`, `Tainted`, `Clean`) anywhere in class, method, or variable names.
 3. **Single-Variable Faithfulness**:
    - Apply ONLY the assigned strategy's transformation (`mutation_plan`) to the core vulnerability/repair logic.
-   - If you need an alternative compatible JDK or local-jar API for `V-S1`, `V-K1a`, `V-K1b`, or `V-K2`, use the `selected_mad_api` in the plan or call `search_compatible_mad_apis(...)` — NEVER guess unavailable third-party libraries.
-   - For shell-interpreted command injection (`bash -c` / `cmd.exe /c`), TP strategies (`V-K2`, `V-P3a`, `V-P1`, `V-P2`) MUST preserve shell interpretation (e.g., `new CommandLine("bash").addArgument("-c").addArgument(tainted, false)` or `pb.command(Arrays.asList("bash", "-c", tainted))` or `Runtime.exec(singleTaintedString)`), NOT switch to discrete non-shell argv (which turns a TP into a TN).
-   - For `V-P1` on loop-local arithmetic overflow idioms, keep the loop accumulator and bound check intact inside the loop and split only the upstream data-producing helper.
-   - For `V-B1` (TN) and `V-B2` (TP), strictly follow the Verified Pattern Reference below so the true security polarity NEVER flips.
+   - If you need an alternative compatible JDK or local-jar API for `S1`, `K1`, `K2`, or `K3`, use the `selected_mad_api` in the plan or call `search_compatible_mad_apis(...)` — NEVER guess unavailable third-party libraries.
+   - For shell-interpreted command injection (`bash -c` / `cmd.exe /c`), TP strategies (`K3`, `P3`, `P1`, `P2`) MUST preserve shell interpretation (e.g., `new CommandLine("bash").addArgument("-c").addArgument(tainted, false)` or `pb.command(Arrays.asList("bash", "-c", tainted))` or `Runtime.exec(singleTaintedString)`), NOT switch to discrete non-shell argv (which turns a TP into a TN).
+   - For `P1` on loop-local arithmetic overflow idioms, keep the loop accumulator and bound check intact inside the loop and split only the upstream data-producing helper.
+   - For `B3` (TN) and `B1` (TP), strictly follow the Verified Pattern Reference below so the true security polarity NEVER flips.
 
 ## Step 3 — Compile & Verify Immediately After Each File (`verify_single_variant`)
 1. After writing 1–2 variant files, call `verify_single_variant` for each strategy with its exact `strategy_id`, relative `file`, `class_name`, `targets` (the core method(s) executing the vulnerable/safe behavior), and `mutation_summary`.
@@ -244,7 +244,7 @@ def _deterministic_strategy_sanity_check(
         return issues
 
     # For non-source-mutating TP strategies, preserve framework entry annotations present in the seed
-    if strategy_id not in ('V-S1', 'V-S2', 'V-B1', 'V-K3'):
+    if strategy_id not in ('S1', 'S2', 'B3', 'K4'):
         seed_annots = [a for a in _FRAMEWORK_ENTRY_ANNOTATIONS if a in seed_text]
         if seed_annots and not any(a in variant_text for a in seed_annots):
             issues.append(
@@ -253,13 +253,13 @@ def _deterministic_strategy_sanity_check(
                 'so static queries can recognize the untrusted source.'
             )
 
-    if strategy_id == 'V-K1b':
+    if strategy_id == 'K2':
         if not re.search(r'\b(extends|implements)\s+[A-Za-z_][\w.]*', variant_text):
             issues.append(
-                'Strategy V-K1b requires introducing or using a subclass/interface implementation '
+                'Strategy K2 requires introducing or using a subclass/interface implementation '
                 '(`extends` or `implements`), but none was found in the variant source'
             )
-    elif strategy_id == 'V-P1':
+    elif strategy_id == 'P1':
         # Check for either a new method declaration (at least 2 methods/constructors) or lambda/callback
         method_decls = re.findall(
             r'\b(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?[A-Za-z_][\w<>\[\].,\s]*\s+[a-z_]\w*\s*\(',
@@ -269,7 +269,7 @@ def _deterministic_strategy_sanity_check(
         has_inner_cls = len(re.findall(r'\bclass\s+[A-Z]\w*', variant_text)) >= 2
         if len(method_decls) < 2 and not has_lambda and not has_inner_cls:
             issues.append(
-                'Strategy V-P1 requires interprocedural depth (a helper method, wrapper object class, or lambda '
+                'Strategy P1 requires interprocedural depth (a helper method, wrapper object class, or lambda '
                 'callback), but the variant appears to contain only a single method without lambda/helper'
             )
     return issues
@@ -909,7 +909,7 @@ class PackedVariantDBBuilder:
                 'javac_path': javac_path,
             }]
 
-        # Rare classpath clash (e.g. a V-K2 unit pulled an incompatible jar version vs another unit):
+        # Rare classpath clash (e.g. a K3 unit pulled an incompatible jar version vs another unit):
         # greedily pack conflict-free units into packed_<side> and isolate clashing ones individually.
         packed: list[dict[str, Any]] = []
         isolated_groups: list[dict[str, Any]] = []

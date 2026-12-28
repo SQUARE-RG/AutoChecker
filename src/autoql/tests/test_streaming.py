@@ -162,6 +162,41 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(len(self.gateway.records), 2)
         self.assertEqual(self.gateway.records[1]['status'], 'success')
 
+    def test_usage_summary_records_all_v2_variant_phases_and_enforces_quotas(self):
+        import json
+
+        v2_phases = ('variant_planner', 'variant_v2_buggy', 'variant_v2_fixed', 'variant_critic')
+        self.gateway.model = FakeModel([
+            [AIMessageChunk(content='ok', usage_metadata={
+                'input_tokens': 100, 'output_tokens': 20, 'total_tokens': 120,
+                'input_token_details': {'cache_read': 40},
+                'output_token_details': {'reasoning': 10},
+            })]
+            for _ in v2_phases
+        ])
+        for ph in v2_phases:
+            self.gateway.call([HumanMessage(content=ph)], [], ph)
+
+        summary = json.loads((self.gateway.output / 'usage_summary.json').read_text(encoding='utf-8'))
+        for ph in v2_phases:
+            self.assertIn(ph, summary)
+            self.assertEqual(summary[ph]['physical_requests'], 1)
+            self.assertEqual(summary[ph]['known_total_tokens'], 120)
+            self.assertEqual(summary[ph]['known_reasoning_tokens'], 10)
+        # Strict accounting invariant: sum of all non-total phases equals total
+        sum_tokens = sum(v['known_total_tokens'] for k, v in summary.items() if k != 'total')
+        sum_cost = sum(v['known_cost_by_currency']['CNY'] for k, v in summary.items() if k != 'total')
+        self.assertEqual(sum_tokens, summary['total']['known_total_tokens'])
+        self.assertAlmostEqual(sum_cost, summary['total']['known_cost_by_currency']['CNY'])
+
+        # V2 phase quotas are enforced per phase (not silently routed into max_query_model_calls)
+        self.gateway.counts['variant_v2_buggy'] = self.gateway.limits.variant_v2_batch_max_model_calls
+        with self.assertRaises(BudgetExceeded):
+            self.gateway.call([], [], 'variant_v2_buggy')
+        self.gateway.counts['variant_planner'] = 4
+        with self.assertRaises(BudgetExceeded):
+            self.gateway.call([], [], 'variant_planner')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -12,7 +12,7 @@ import java.util.zip.ZipFile;
 /**
  * Extracts the agent descriptor from a packaged archive into a fixed staging location.
  */
-public class VarVS2_Variant {
+public class VarS2_Variant {
 
 	private static final int CHUNK = 1024 * 8;
 
