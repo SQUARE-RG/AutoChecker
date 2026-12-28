@@ -8,6 +8,7 @@ import subprocess
 from typing import Any
 
 from autoql.runtime import BudgetExceeded, write_json
+from autoql.timing import submit_with_context
 
 from .seed_alignment import evaluate_seed_side_sarif
 from .seed_inputs import sha256_file
@@ -347,7 +348,9 @@ def evaluate_query_on_packed_suite(
 
     if active_db_ids:
         with ThreadPoolExecutor(max_workers=min(2, len(active_db_ids))) as pool:
-            for db_id, sarif, run_meta, err in pool.map(_run_db, active_db_ids):
+            futs = [submit_with_context(pool, _run_db, db_id) for db_id in active_db_ids]
+            for fut in futs:
+                db_id, sarif, run_meta, err = fut.result()
                 if err is not None:
                     db_errors[db_id] = err
                 else:

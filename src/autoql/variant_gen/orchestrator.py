@@ -1,10 +1,12 @@
 """End-to-end generalization orchestrator wiring SeedAgent, AlignmentRouterAgent, and frozen VariantAgent suites."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
 from autoql.runtime import Limits
+from autoql.timing import submit_with_context
 
 from .alignment_router import AlignmentRouterAgent
 from .mad_index import build_mad_hints_for_seed, load_or_build_mad_index
@@ -403,10 +405,7 @@ def build_full_generalization_gate(
             else:
                 buggy_assigned.append(d)
 
-        compiled_units: list[dict[str, Any]] = []
-        for side_label, assigned in (('buggy', buggy_assigned), ('fixed', fixed_assigned)):
-            if not assigned:
-                continue
+        def _run_side_batch(side_label: Literal['buggy', 'fixed'], assigned: list[dict[str, Any]]) -> dict[str, Any]:
             side_ws = out / 'variants' / f'v2_{side_label}_workspace'
             (side_ws / 'work' / 'variants' / f'from_{side_label}_src').mkdir(parents=True, exist_ok=True)
             verifier = SingleVariantVerifier(
@@ -436,7 +435,29 @@ def build_full_generalization_gate(
                 mad_hints=mad_hints,
                 env_summary=env_summary,
             )
-            batch_out = agent.run()
+            return agent.run()
+
+        active_batches: list[tuple[Literal['buggy', 'fixed'], list[dict[str, Any]]]] = [
+            (side_label, assigned)
+            for side_label, assigned in (('buggy', buggy_assigned), ('fixed', fixed_assigned))
+            if assigned
+        ]
+        batch_outputs: dict[str, dict[str, Any]] = {}
+        if len(active_batches) == 2:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futs = [
+                    (side_label, submit_with_context(pool, _run_side_batch, side_label, assigned))
+                    for side_label, assigned in active_batches
+                ]
+                for side_label, fut in futs:
+                    batch_outputs[side_label] = fut.result()
+        elif len(active_batches) == 1:
+            side_label, assigned = active_batches[0]
+            batch_outputs[side_label] = _run_side_batch(side_label, assigned)
+
+        compiled_units: list[dict[str, Any]] = []
+        for side_label, _assigned in active_batches:
+            batch_out = batch_outputs[side_label]
             compiled_units.extend(batch_out.get('verified_units') or [])
             for sid, reason in (batch_out.get('skipped_units') or {}).items():
                 st = STRATEGY_REGISTRY[sid]

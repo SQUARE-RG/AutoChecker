@@ -1,13 +1,16 @@
 """Sequential 4-DB verification and seed dual-DB target alignment evaluation."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
+import threading
 from typing import Any
 
 from autoql.query_agent.evaluator import enclosing, method_key, normalize_uri
 from autoql.runtime import BudgetExceeded, write_json
+from autoql.timing import submit_with_context
 
 from .schemas import (
     STATUS_ANCHOR_ALIGNED,
@@ -285,11 +288,13 @@ class SeedAlignmentVerifier:
         self.evaluator = evaluator
         self.task = task
         self._structure_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        self._structure_lock = threading.Lock()
 
     def _extract_seed_structure(self, db_path: str, side: str, seed_version: str | None) -> list[dict[str, Any]]:
         cache_key = (str(Path(db_path).resolve()), seed_version or '')
-        if cache_key in self._structure_cache:
-            return self._structure_cache[cache_key]
+        with self._structure_lock:
+            if cache_key in self._structure_cache:
+                return self._structure_cache[cache_key]
         variants_dir = self.output_dir / 'variants'
         variants_dir.mkdir(parents=True, exist_ok=True)
         suffix = f'-{seed_version[:12]}' if seed_version else ''
@@ -300,7 +305,8 @@ class SeedAlignmentVerifier:
                 db_path, f'seed-{side}', bqrs_path=bqrs_path, csv_path=csv_path)
         else:
             rows = self.codeql.structure(db_path, f'seed-{side}')
-        self._structure_cache[cache_key] = rows
+        with self._structure_lock:
+            self._structure_cache[cache_key] = rows
         return rows
 
     def _run_seed_analyze(self, db_path: str, query_path: str, side: str, attempt_label: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -472,42 +478,37 @@ class SeedAlignmentVerifier:
                 'missing_items': miss,
             }
 
-        # Step 3: Extract callable structure from seed_buggy_db & seed_fixed_db and map targets
-        try:
-            seed_buggy_methods = self._extract_seed_structure(
-                seed_bundle.buggy_db_meta['path'], 'buggy', seed_bundle.seed_version)
-        except BudgetExceeded:
-            raise
-        except (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError) as exc:
-            return {
-                **base_report,
-                'status': STATUS_SEED_QUERY_EXEC_FAILED,
-                'anchor_aligned': False,
-                'exec_error': {
-                    'stage': 'seed_structure_extract',
-                    'side': 'buggy',
-                    'error_type': type(exc).__name__,
-                    'message': str(exc)[-4000:],
-                },
-            }
+        # Step 3: Extract callable structure from seed_buggy_db & seed_fixed_db (in parallel when uncached) and map targets
+        def _extract_side(side: str, db_path: str) -> tuple[list[dict[str, Any]] | None, BaseException | None]:
+            try:
+                return self._extract_seed_structure(db_path, side, seed_bundle.seed_version), None
+            except BaseException as exc:  # noqa: BLE001
+                return None, exc
 
-        try:
-            seed_fixed_methods = self._extract_seed_structure(
-                seed_bundle.fixed_db_meta['path'], 'fixed', seed_bundle.seed_version)
-        except BudgetExceeded:
-            raise
-        except (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError) as exc:
-            return {
-                **base_report,
-                'status': STATUS_SEED_QUERY_EXEC_FAILED,
-                'anchor_aligned': False,
-                'exec_error': {
-                    'stage': 'seed_structure_extract',
-                    'side': 'fixed',
-                    'error_type': type(exc).__name__,
-                    'message': str(exc)[-4000:],
-                },
-            }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_buggy_struct = submit_with_context(pool, _extract_side, 'buggy', seed_bundle.buggy_db_meta['path'])
+            f_fixed_struct = submit_with_context(pool, _extract_side, 'fixed', seed_bundle.fixed_db_meta['path'])
+            seed_buggy_methods, buggy_struct_exc = f_buggy_struct.result()
+            seed_fixed_methods, fixed_struct_exc = f_fixed_struct.result()
+
+        for side_name, exc in (('buggy', buggy_struct_exc), ('fixed', fixed_struct_exc)):
+            if exc is None:
+                continue
+            if isinstance(exc, BudgetExceeded):
+                raise exc
+            if isinstance(exc, (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError)):
+                return {
+                    **base_report,
+                    'status': STATUS_SEED_QUERY_EXEC_FAILED,
+                    'anchor_aligned': False,
+                    'exec_error': {
+                        'stage': 'seed_structure_extract',
+                        'side': side_name,
+                        'error_type': type(exc).__name__,
+                        'message': str(exc)[-4000:],
+                    },
+                }
+            raise exc
 
         target_mapping, mapping_missing = map_seed_targets(
             granularity=self.original_targets.get('granularity') or 'function',
@@ -545,68 +546,82 @@ class SeedAlignmentVerifier:
                 },
             }
 
-        seed_runs: dict[str, Any] = {}
-        try:
-            buggy_sarif, buggy_run = self._run_seed_analyze(
-                seed_bundle.buggy_db_meta['path'], str(qpath), 'buggy', str(attempt_label))
-            seed_runs['buggy'] = buggy_run
-            buggy_eval = evaluate_seed_side_sarif(
-                buggy_sarif,
-                source_root=seed_bundle.buggy_db_meta['source_location_prefix'],
-                methods=seed_buggy_methods,
-                mapped_targets=target_mapping['buggy']['matched_targets'],
-                granularity=target_mapping['granularity'],
-                side='buggy',
-            )
-            buggy_eval['sarif'] = buggy_run.get('sarif')
-        except BudgetExceeded:
-            raise
-        except (RuntimeError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError, OSError) as exc:
-            return {
-                **base_report,
-                'status': STATUS_SEED_QUERY_EXEC_FAILED,
-                'anchor_aligned': False,
-                'seed_executed': True,
-                'target_mapping': target_mapping,
-                'exec_error': {
-                    'stage': 'seed_analyze',
-                    'side': 'buggy',
-                    'error_type': type(exc).__name__,
-                    'message': str(exc)[-4000:],
-                },
-            }
+        # Run lightweight seed_buggy_db and seed_fixed_db analyses concurrently (matching packed variant eval).
+        def _analyze_seed_side(side: str, db_path: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None, BaseException | None]:
+            try:
+                sarif, run_meta = self._run_seed_analyze(db_path, str(qpath), side, str(attempt_label))
+                return sarif, run_meta, None
+            except BaseException as exc:  # noqa: BLE001
+                return None, None, exc
 
-        try:
-            fixed_sarif, fixed_run = self._run_seed_analyze(
-                seed_bundle.fixed_db_meta['path'], str(qpath), 'fixed', str(attempt_label))
-            seed_runs['fixed'] = fixed_run
-            fixed_eval = evaluate_seed_side_sarif(
-                fixed_sarif,
-                source_root=seed_bundle.fixed_db_meta['source_location_prefix'],
-                methods=seed_fixed_methods,
-                mapped_targets=target_mapping['fixed']['matched_targets'],
-                granularity=target_mapping['granularity'],
-                side='fixed',
-                target_deleted=(target_mapping['fixed']['status'] == 'target_deleted'),
-            )
-            fixed_eval['sarif'] = fixed_run.get('sarif')
-        except BudgetExceeded:
-            raise
-        except (RuntimeError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError, OSError) as exc:
-            return {
-                **base_report,
-                'status': STATUS_SEED_QUERY_EXEC_FAILED,
-                'anchor_aligned': False,
-                'seed_executed': True,
-                'target_mapping': target_mapping,
-                'seed_buggy': buggy_eval,
-                'exec_error': {
-                    'stage': 'seed_analyze',
-                    'side': 'fixed',
-                    'error_type': type(exc).__name__,
-                    'message': str(exc)[-4000:],
-                },
-            }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_buggy = submit_with_context(pool, _analyze_seed_side, 'buggy', seed_bundle.buggy_db_meta['path'])
+            f_fixed = submit_with_context(pool, _analyze_seed_side, 'fixed', seed_bundle.fixed_db_meta['path'])
+            buggy_sarif, buggy_run, buggy_exc = f_buggy.result()
+            fixed_sarif, fixed_run, fixed_exc = f_fixed.result()
+
+        seed_runs: dict[str, Any] = {}
+        if buggy_exc is not None:
+            if isinstance(buggy_exc, BudgetExceeded):
+                raise buggy_exc
+            if isinstance(buggy_exc, (RuntimeError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError, OSError)):
+                return {
+                    **base_report,
+                    'status': STATUS_SEED_QUERY_EXEC_FAILED,
+                    'anchor_aligned': False,
+                    'seed_executed': True,
+                    'target_mapping': target_mapping,
+                    'exec_error': {
+                        'stage': 'seed_analyze',
+                        'side': 'buggy',
+                        'error_type': type(buggy_exc).__name__,
+                        'message': str(buggy_exc)[-4000:],
+                    },
+                }
+            raise buggy_exc
+
+        seed_runs['buggy'] = buggy_run
+        buggy_eval = evaluate_seed_side_sarif(
+            buggy_sarif,
+            source_root=seed_bundle.buggy_db_meta['source_location_prefix'],
+            methods=seed_buggy_methods,
+            mapped_targets=target_mapping['buggy']['matched_targets'],
+            granularity=target_mapping['granularity'],
+            side='buggy',
+        )
+        buggy_eval['sarif'] = (buggy_run or {}).get('sarif')
+
+        if fixed_exc is not None:
+            if isinstance(fixed_exc, BudgetExceeded):
+                raise fixed_exc
+            if isinstance(fixed_exc, (RuntimeError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError, OSError)):
+                return {
+                    **base_report,
+                    'status': STATUS_SEED_QUERY_EXEC_FAILED,
+                    'anchor_aligned': False,
+                    'seed_executed': True,
+                    'target_mapping': target_mapping,
+                    'seed_buggy': buggy_eval,
+                    'exec_error': {
+                        'stage': 'seed_analyze',
+                        'side': 'fixed',
+                        'error_type': type(fixed_exc).__name__,
+                        'message': str(fixed_exc)[-4000:],
+                    },
+                }
+            raise fixed_exc
+
+        seed_runs['fixed'] = fixed_run
+        fixed_eval = evaluate_seed_side_sarif(
+            fixed_sarif,
+            source_root=seed_bundle.fixed_db_meta['source_location_prefix'],
+            methods=seed_fixed_methods,
+            mapped_targets=target_mapping['fixed']['matched_targets'],
+            granularity=target_mapping['granularity'],
+            side='fixed',
+            target_deleted=(target_mapping['fixed']['status'] == 'target_deleted'),
+        )
+        fixed_eval['sarif'] = (fixed_run or {}).get('sarif')
 
         verdict = evaluate_seed_pair_sarif(buggy_eval, fixed_eval)
         report = {

@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile
@@ -28,6 +29,7 @@ _JAVAC_MISSING_PKG_RE = re.compile(r'package\s+([A-Za-z_][\w.]*)\s+does not exis
 _JAVAC_CANNOT_ACCESS_RE = re.compile(r'cannot access\s+([A-Za-z_][\w.]*)')
 _JAVAC_CLASS_FILE_NOT_FOUND_RE = re.compile(r'class file for\s+([A-Za-z_][\w.]*)\s+not found')
 _JAVAC_SYMBOL_CLASS_RE = re.compile(r'symbol:\s+class\s+([A-Za-z_]\w*)')
+_SEED_DEPS_LOCK = threading.Lock()
 
 
 def resolve_javac_for_jdk(jdk_major: str | int | None) -> tuple[str, str]:
@@ -1051,6 +1053,7 @@ def resolve_classpath_for_sources(
     cp_str = os.pathsep.join(cp_entries)
     variants_dir = Path(env['variants_dir'])
     write_text(variants_dir / f'classpath_{side}.txt', cp_str + '\n')
-    env['seed_dependencies'][side] = dep_report
-    write_json(variants_dir / 'seed_dependencies.json', env['seed_dependencies'])
+    with _SEED_DEPS_LOCK:
+        env['seed_dependencies'][side] = dep_report
+        write_json(variants_dir / 'seed_dependencies.json', dict(env['seed_dependencies']))
     return cp_str, dep_report

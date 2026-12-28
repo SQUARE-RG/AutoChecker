@@ -12,13 +12,13 @@
 
 ### 必须严格遵守的 5 条学术与工程不变量
 
-| 编号 | 原则 | 硬性约束 |
-| :--- | :--- | :--- |
-| **I1** | **Rule-Blind（规则全盲）** | 构建全流程**严禁读取**任何 `.ql` 规则文件、SARIF 输出或 Stage 3 反馈日志；所用 Seed 必须从未经过 $Q_0$ 触发的 `seed_regen` 修改。 |
-| **I2** | **Train-Blind（训练隔离）** | 构建全流程**严禁读取** AutoQL 的 `V_train`（`v2_strategy_plan.json`、`packed_*_src/`、`variant_suite_lock.json`），不将 `V_train` 耦合进测试集生成；通过**独立跨模型 + 洁净室重写 + 充分数量**降低重合，并在主实验结束后用**事后重叠审计（Post-hoc Overlap Audit）**量化披露重合率及严格低重叠子集指标。 |
-| **I3** | **Cross-Model（跨模型出题）** | 测试变体生成与独立语义 Critic 均采用**与 AutoQL/QLCoder 主实验底座不同的前沿 LLM**（通过独立 CLI 参数 `--builder-model` / `--builder-base-url` / `--builder-api-key-env` 指定），消除“同模型自考”偏置。 |
-| **I4** | **Clean-Room Rewrite（洁净室脱壳）** | 以干净 Seed 为“漏洞/修复机理原型 + 可编译依赖模板”，但要求每个测试类彻底更换业务上下文、类名、方法名与局部变量名；自然覆盖多样输入、同类危险 API/子类多态、跨方法/集合/包装类传播、缺陷/等价防御，以及多因子复合改写场景，不强制按训练期 13 条策略编号单维分桶。 |
-| **I5** | **Frozen & Reproducible（编译建库锁定）** | 每个测试类必须通过独立 `javac` 编译校验 + 独立语义 Critic 质检，再打包为单 CVE 冻结 CodeQL DB（CodeQL 2.23.3）与带 SHA256 校验的 `vtest_manifest.json`，并支持分层随机抽样导出 60 条人工双审表格（算 Cohen's $\kappa$）。 |
+| 编号         | 原则                                            | 硬性约束                                                                                                                                                                                                                                                                                                                       |
+| :----------- | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **I1** | **Rule-Blind（规则全盲）**                | 构建全流程**严禁读取**任何 `.ql` 规则文件、SARIF 输出或 Stage 3 反馈日志；所用 Seed 必须从未经过 $Q_0$ 触发的 `seed_regen` 修改。                                                                                                                                                                                  |
+| **I2** | **Train-Blind（训练隔离）**               | 构建全流程**严禁读取** AutoQL 的 `V_train`（`v2_strategy_plan.json`、`packed_*_src/`、`variant_suite_lock.json`），不将 `V_train` 耦合进测试集生成；通过**独立跨模型 + 洁净室重写 + 充分数量**降低重合，并在主实验结束后用**事后重叠审计（Post-hoc Overlap Audit）**量化披露重合率及严格低重叠子集指标。 |
+| **I3** | **Cross-Model（跨模型出题）**             | 测试变体生成与独立语义 Critic 均采用**与 AutoQL/QLCoder 主实验底座不同的前沿 LLM**（通过独立 CLI 参数 `--builder-model` / `--builder-base-url` / `--builder-api-key-env` 指定），消除“同模型自考”偏置。                                                                                                          |
+| **I4** | **Clean-Room Rewrite（洁净室脱壳）**      | 以干净 Seed 为“漏洞/修复机理原型 + 可编译依赖模板”，但要求每个测试类彻底更换业务上下文、类名、方法名与局部变量名；自然覆盖多样输入、同类危险 API/子类多态、跨方法/集合/包装类传播、缺陷/等价防御，以及多因子复合改写场景，不强制按训练期 13 条策略编号单维分桶。                                                             |
+| **I5** | **Frozen & Reproducible（编译建库锁定）** | 每个测试类必须通过独立 `javac` 编译校验 + 独立语义 Critic 质检，再打包为单 CVE 冻结 CodeQL DB（CodeQL 2.23.3）与带 SHA256 校验的 `vtest_manifest.json`，并支持分层随机抽样导出 60 条人工双审表格（算 Cohen's $\kappa$）。                                                                                                |
 
 ---
 
@@ -29,7 +29,7 @@ flowchart LR
     A["CVE 列表 + 原仓库元数据"] --> B["Step 1: 干净 Seed 供给器\n(CleanSeedProvider)"]
     B -->|"regen_count==0 直接复用\n否则离线无Q0重提"| C["Rule-Blind Seed\n(seed_buggy/fixed + classpath)"]
     C --> D["Step 2: 跨模型洁净室生成器\n(VTestGeneratorAgent)"]
-    D -->|"每次 write 后即时 javac\n(~0.5s 隔离编译校验)"| E["单类编译通过池\n(TP 8-10 + TN 4-6)"]
+    D -->|"每次 write 后即时 javac\n(~0.5s 隔离编译校验)"| E["单类编译通过池\n(TP 10 + TN 6)"]
     E --> F["Step 3: 独立语义质检器\n(VTestCritic)"]
     F -->|"剔除极性反转/有歧义样本"| G["Step 4: 单库打包建库\n(VTestDBPacker)"]
     G --> H["冻结基准目录\nexperiment/rq1_vtest/<CVE>/"]
@@ -65,15 +65,15 @@ autoql_scripts/
 
 ### 3.2 复用既有组件清单（零重复造轮子）
 
-| 能力 | 直接复用的现有符号 | 所在文件 |
-| :--- | :--- | :--- |
-| 离线无 $Q_0$ 补建干净 Seed | `SeedAgent`、`SeedBuildVerifier` | `src/autoql/variant_gen/seed_agent.py`、`seed_verifier.py` |
-| JDK 版本检测与 jar classpath 解析 | `parse_jdk_major_version`、`resolve_classpath_for_sources`、`parse_javac_missing_refs` | `src/autoql/variant_gen/seed_extractor.py` |
-| 单文件编译与 CodeQL DB 建库 | `_compile_side`、`_create_seed_db`、`_list_java_files` | `src/autoql/variant_gen/seed_verifier.py` |
-| DB callable 抽取与目标方法定位 | `_query_db_callables`、`resolve_variant_target`、`_STUB_BODY_STATUSES` | `src/autoql/variant_gen/variant_verifier.py` |
-| 极性词过滤检查 | `is_neutral_variant_class_name` | `src/autoql/variant_gen/strategy_registry.py` |
-| 打包 DB 的 SARIF 精确判定 | `evaluate_seed_side_sarif` | `src/autoql/variant_gen/seed_alignment.py` |
-| CodeQL CLI 封装 | `CodeQL` | `src/autoql/codeql.py` |
+| 能力                              | 直接复用的现有符号                                                                           | 所在文件                                                       |
+| :-------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| 离线无 $Q_0$ 补建干净 Seed      | `SeedAgent`、`SeedBuildVerifier`                                                         | `src/autoql/variant_gen/seed_agent.py`、`seed_verifier.py` |
+| JDK 版本检测与 jar classpath 解析 | `parse_jdk_major_version`、`resolve_classpath_for_sources`、`parse_javac_missing_refs` | `src/autoql/variant_gen/seed_extractor.py`                   |
+| 单文件编译与 CodeQL DB 建库       | `_compile_side`、`_create_seed_db`、`_list_java_files`                                 | `src/autoql/variant_gen/seed_verifier.py`                    |
+| DB callable 抽取与目标方法定位    | `_query_db_callables`、`resolve_variant_target`、`_STUB_BODY_STATUSES`                 | `src/autoql/variant_gen/variant_verifier.py`                 |
+| 极性词过滤检查                    | `is_neutral_variant_class_name`                                                            | `src/autoql/variant_gen/strategy_registry.py`                |
+| 打包 DB 的 SARIF 精确判定         | `evaluate_seed_side_sarif`                                                                 | `src/autoql/variant_gen/seed_alignment.py`                   |
+| CodeQL CLI 封装                   | `CodeQL`                                                                                   | `src/autoql/codeql.py`                                       |
 
 ---
 
@@ -104,21 +104,21 @@ autoql_scripts/
 
 #### A. 生成配额与多样化目标（每条 CVE）
 
-默认目标每条 CVE 生成 **14 个** 编译通过的独立测试类（可通过 CLI `--target-tp 9 --target-tn 5` 调整，经 Critic 质检后预计净留存 **10–14 个**有效测试类，50 条 CVE 总规模约 **550–700 个**未见变体）：
+默认目标每条 CVE 生成 **16 个** 编译通过的独立测试类（软目标，可通过 CLI `--target-tp 10 --target-tn 6` 调整；对纯删除补丁等不适用子场景允许自然跳过而不硬凑，经 Critic 质检后预计净留存 **13–15 个**有效测试类，70 条 CVE 总规模约 **950–1,050 个**未见变体）：
 
-* **TP 批（`vtest_tp`，默认目标 9 个）** — 必须是**真实可触发漏洞**的独立代码，覆盖以下多样性引导（不强求 1 对 1 编号，鼓励真实业务场景组合）：
+* **TP 批（`vtest_tp`，默认目标 10 个）** — 必须是**真实可触发漏洞**的独立代码，覆盖以下多样性引导（不强求 1 对 1 编号，鼓励真实业务场景组合）：
   1. **输入形态变化（2 个）**：在合法威胁边界内更换输入入口或载体（如 Web/CLI/网络/同类文件或档案载体/字段注入），允许同时附带轻量传播；
   2. **危险操作与多态变化（2 个）**：同类危险重载、JDK/本地 jar 等价危险 API、或通过子类/接口多态调用 sink；
   3. **复杂传播路径（2 个）**：跨方法辅助调用链、POJO/DTO 包装类、集合/Map/数组/Stream/Lambda 或字符串拼接转换；
   4. **不充分或失效防御（2 个，仅当原补丁非纯删除时）**：可绕过的薄弱校验（如未规范化的前缀检查、单次替换、错误参数位）、控制流错误（检查后未 `return`/`throw` 落空、检查另一个变量、或在 sink 执行**之后**才校验）；
-  5. **多因子复合真实场景（1–2 个）**：同时组合上述 2–3 类变化（如新入口 + 包装类跨方法传递 + 子类/等价 API + 可绕过校验），模拟真实开源项目中的复杂漏洞变体。
-* **TN 批（`vtest_tn`，默认目标 5 个）** — 必须是**100% 真实安全、不可被攻击绕过**的易混淆代码：
-  1. **良性/常量输入控制（1–2 个）**：下游保留与漏洞高度相似的危险调用结构，但输入全部来自编译期常量、受信任配置枚举或非敏感元数据；
-  2. **等价完整防御（2–3 个）**：使用与原补丁写法不同的等价安全防御（如规范化 + 目录边界校验、`Path.startsWith`、跨方法抛异常校验 helper、安全解析器禁用外部实体、白名单/转义编码等），且控制流严格支配 sink；
+  5. **多因子复合真实场景（2 个）**：同时组合上述 2–3 类变化（如新入口 + 包装类跨方法传递 + 子类/等价 API + 可绕过校验），模拟真实开源项目中的复杂漏洞变体（若原补丁为纯删除，可将第 4 类空出配额自然转移到传播/多态/复合场景或允许略低于软目标）。
+* **TN 批（`vtest_tn`，默认目标 6 个）** — 必须是**100% 真实安全、不可被攻击绕过**的易混淆代码：
+  1. **良性/常量输入控制（2 个）**：下游保留与漏洞高度相似的危险调用结构，但输入全部来自编译期常量、受信任配置枚举或非敏感元数据；
+  2. **等价完整防御（3 个）**：使用与原补丁写法不同的等价安全防御（如规范化 + 目录边界校验、`Path.startsWith`、跨方法抛异常校验 helper、安全解析器禁用外部实体、白名单/转义编码等），且控制流严格支配 sink；
   3. **复合安全场景（1 个）**：经多层跨方法/包装类传递后通过完整防护或调用结构化安全重载（如非 shell 分离参数执行）。
 
 > **为什么拆成 TP 和 TN 两小批调用？**
-> 复用 `BatchVariantAgent` 已被验证的经验：单批 5–9 个文件上下文最清爽、DeepAgent 不会中途注意力衰减，而且两批可分别挂载 `seed_buggy` / `seed_fixed` 依赖，也能并发执行提速。
+> 复用 `BatchVariantAgent` 已被验证的经验：单批 6–10 个文件上下文最清爽、DeepAgent 不会中途注意力衰减，而且两批可分别挂载 `seed_buggy` / `seed_fixed` 依赖，也能并发执行提速。
 
 #### B. 洁净室重写（Clean-Room Rewrite）与包名策略
 
@@ -162,6 +162,7 @@ class VTestCaseVerdict(BaseModel):
 ```
 
 **强裁决规则**：
+
 - 仅当 `verdict == "KEEP"` **且** `polarity_consistent == True` **且** `clean_room_ok == True` 时保留；
 - **严禁静默翻转标签**（例如标为 TP 但 Critic 发现其实安全，直接 `DROP`，绝不偷偷改成 TN）；
 - 典型 `DROP` 条件：
@@ -304,7 +305,7 @@ python autoql_scripts/build_unseen_vtest.py build \
   --builder-model <cross_frontier_model> \
   --builder-base-url-env VTEST_BASE_URL \
   --builder-api-key-env VTEST_API_KEY \
-  --target-tp 9 --target-tn 5 \
+  --target-tp 10 --target-tn 6 \
   --resume
 
 # 2. 导出 60 条分层人工双审包
@@ -335,12 +336,14 @@ python autoql_scripts/build_unseen_vtest.py audit-overlap \
 
 ## 6. 成本、耗时与开发实施计划
 
-### 预估开销（按每条 CVE 目标 14 个测试类估算）
+### 预估开销（按每条 CVE 目标 16 个测试类估算）
+
 - **单 CVE 离线构建**：Seed 复用（0 调用）+ TP 批生成（~6–10 次调用）+ TN 批生成（~4–6 次调用）+ Critic 质检（1 次调用）+ 单库建库（~15s）≈ **2–4 分钟 / CVE**；
 - **60–80 条 CVE 全量冻结库**：约 **3–5 小时**（支持 `--resume` 断点续跑与并发控制），一次性建成后永久复用，不再产生任何构建费用；
 - **单方法全量评测耗时**：每 CVE 只需对冻结 `vtest_main_db` 扫 1 次（~8–15s），全部 CVE 评测完约 **10–15 分钟**。
 
 ### 分步开发与验证顺序（供后续编码阶段执行）
+
 1. **Phase 1（骨架 + Seed 供给 + 跨模型客户端）**：实现 `schemas.py`、`llm_client.py`、`seed_provider.py` 及单测（验证绝不读取 `.ql` 与 `V_train`、且能正确识别 `regen_count == 0` 与离线补建）；
 2. **Phase 2（生成器 + Critic + 打包建库）**：实现 `generator.py`、`critic.py`、`packer.py` 与 `build` 子命令，在 `CVE-2022-26049` 与 `CVE-2022-23457` 两条已跑通的 CVE 上端到端冒烟验证（检查编译通过率、Critic 留存率、DB 建库与 target 解析）；
 3. **Phase 3（统一评测 + 重叠审计 + 人工抽检）**：实现 `evaluator.py`、`overlap_audit.py`、`human_audit.py` 及剩余 CLI 子命令，用 `CVE-2022-26049` 的 `AutoQL-Init ($Q_0$)`、`AutoQL (final.ql)` 与 `Official CodeQL` 跑通完整评测与重叠审计闭环；

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass
 
@@ -72,7 +73,7 @@ class Limits:
 
 def write_text(path: Path, text: str):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.tmp')
+    temporary = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     temporary.write_text(text, encoding='utf-8')
     os.replace(temporary, path)
 

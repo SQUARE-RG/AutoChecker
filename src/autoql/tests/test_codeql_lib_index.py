@@ -221,6 +221,30 @@ class CodeQLLibIndexTests(unittest.TestCase):
             self.assertIn('callbackGuard/3', str(llm.seen[1][-2].content))
             self.assertTrue(any('Tool `read_codeql_lib` was not executed' in str(m.content) for m in llm.seen[2]))
 
+    def test_multi_token_keyword_strip_and_relaxed_path_filter_fallbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            java_pack, cf_pack = _build_fixture_packs(Path(tmp))
+            idx = CodeQLLibIndex([('java-all', java_pack), ('controlflow', cf_pack)])
+
+            # 1. Keyword-prefixed single symbol ('class Guard instanceof' -> Guard)
+            res_kw = idx.search('class Guard instanceof')
+            self.assertIn('class Guard extends Expr', res_kw)
+
+            # 2. Multi-token class + member predicate query ('Guard controls')
+            res_mt = idx.search('Guard controls')
+            self.assertIn('predicate controls', res_mt)
+            self.assertIn('in `Guard`', res_mt)
+
+            # 3. Over-narrow path_filter automatically expands across sibling packs
+            res_pf = idx.search('guardChecksSig', path_filter='java-all:semmle/code/java/security')
+            self.assertIn('signature predicate guardChecksSig', res_pf)
+            self.assertIn('expanded to all standard libraries', res_pf)
+
+            # 4. Forbidden *Query.qll search explicitly blocked even with fallback
+            res_forb = idx.search('XssQuery.qll')
+            self.assertIn('excluded by the library boundary policy', res_forb)
+            self.assertNotIn('XssConfig', res_forb)
+
     def test_real_installed_java_all_pack_smoke(self):
         real_java_pack = Path('/opt/codeql-bundle-2.23.3/qlpacks/codeql/java-all/7.7.2')
         if not real_java_pack.is_dir():
@@ -233,6 +257,17 @@ class CodeQLLibIndexTests(unittest.TestCase):
         res = ctx.index.search(['BarrierGuard<', 'guardChecksSig'])
         self.assertIn('DataFlow::BarrierGuard<', res)
         self.assertIn('signature predicate guardChecksSig(Guard g, Expr e, boolean branch)', res)
+
+        # Real multi-token queries that previously returned 0 matches
+        res_if = ctx.index.search('IfStmt getThen getElse')
+        self.assertIn('getThen', res_if)
+        self.assertIn('in `IfStmt`', res_if)
+        res_block = ctx.index.search('class Block getStmt getNumStmt')
+        self.assertIn('BlockStmt', res_block)
+        res_rt = ctx.index.search('RefType getASourceSupertype getAnAncestor')
+        self.assertIn('getAnAncestor', res_rt)
+        res_bg = ctx.index.search('class BarrierGuard', path_filter='java-all:semmle/code/java')
+        self.assertIn('BarrierGuard', res_bg)
 
 
 if __name__ == '__main__':

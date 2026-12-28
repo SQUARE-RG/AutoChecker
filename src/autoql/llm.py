@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 import uuid
 import asyncio
@@ -71,13 +72,29 @@ class StreamingLLM:
         self.model_name = os.getenv('MODEL_NAME', 'deepseek')
         if 'deepseek' not in self.model_name:
             raise ValueError('Current shared model provider supports DeepSeek only')
-        self.model = ChatOpenAI(model=self.model_name, temperature=0.7,
-            api_key=os.environ['DEEPSEEK_API_KEY'],
-            base_url=os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com'),
-            max_retries=0, timeout=httpx.Timeout(limits.llm_read_timeout_seconds,
-                connect=limits.llm_connect_timeout_seconds, write=limits.llm_write_timeout_seconds,
-                pool=limits.llm_pool_timeout_seconds),
-            streaming=True, stream_usage=True)
+        api_key = os.environ['DEEPSEEK_API_KEY']
+        base_url = os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com')
+        timeout = httpx.Timeout(
+            limits.llm_read_timeout_seconds,
+            connect=limits.llm_connect_timeout_seconds,
+            write=limits.llm_write_timeout_seconds,
+            pool=limits.llm_pool_timeout_seconds,
+        )
+        self._model_factory = lambda: ChatOpenAI(
+            model=self.model_name,
+            temperature=0.7,
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+            timeout=timeout,
+            streaming=True,
+            stream_usage=True,
+        )
+        self._init_thread_id = threading.get_ident()
+        self._state_lock = threading.RLock()
+        self._thread_local = threading.local()
+        self._thread_runtimes: list[tuple[Any, Any]] = []
+        self.model = self._model_factory()
         self.output, self.limits, self.deadline = output, limits, deadline
         self.counts = {'analysis': 0, 'query': 0, 'seed': 0, 'router': 0, 'variant': 0}
         self.records = []
@@ -93,16 +110,72 @@ class StreamingLLM:
         self.prices = self._prices(root)
         self.checkpoint()
 
+    def _get_state_lock(self) -> threading.RLock:
+        lock = getattr(self, '_state_lock', None)
+        if lock is None:
+            lock = threading.RLock()
+            self._state_lock = lock
+        return lock
+
+    def _get_thread_runtime(self) -> tuple[Any, asyncio.Runner]:
+        """Return a thread-isolated (model, asyncio.Runner) pair safe for concurrent calls."""
+        tl = getattr(self, '_thread_local', None)
+        if tl is None:
+            with self._get_state_lock():
+                tl = getattr(self, '_thread_local', None)
+                if tl is None:
+                    tl = threading.local()
+                    self._thread_local = tl
+        runner = getattr(tl, 'runner', None)
+        model = getattr(tl, 'model', None)
+        if runner is not None and model is not None:
+            # If tests replaced self.model on the main/single thread, respect self.model.
+            if getattr(self, '_model_factory', None) is None:
+                return self.model, runner
+            return model, runner
+
+        with self._get_state_lock():
+            runner = asyncio.Runner()
+            factory = getattr(self, '_model_factory', None)
+            if factory is not None and threading.get_ident() != getattr(self, '_init_thread_id', None):
+                model = factory()
+            else:
+                model = self.model
+            tl.runner = runner
+            tl.model = model
+            runtimes = getattr(self, '_thread_runtimes', None)
+            if runtimes is None:
+                runtimes = []
+                self._thread_runtimes = runtimes
+            runtimes.append((model, runner))
+            return model, runner
+
     def close(self):
-        runner = getattr(self, '_runner', None)
-        if runner:
+        with self._get_state_lock():
+            runtimes = list(getattr(self, '_thread_runtimes', None) or [])
+            if getattr(self, '_thread_runtimes', None) is not None:
+                self._thread_runtimes.clear()
+            legacy_runner = getattr(self, '_runner', None)
+            if legacy_runner is not None:
+                runtimes.append((getattr(self, 'model', None), legacy_runner))
+                self._runner = None
+            tl = getattr(self, '_thread_local', None)
+            if tl is not None:
+                self._thread_local = threading.local()
+
+        seen_runners: set[int] = set()
+        for model, runner in runtimes:
+            if runner is None or id(runner) in seen_runners:
+                continue
+            seen_runners.add(id(runner))
             try:
-                client = getattr(self.model, 'root_async_client', None)
-                if client:
+                client = getattr(model, 'root_async_client', None) if model is not None else None
+                if client is not None:
                     runner.run(client.close())
+            except Exception:
+                pass
             finally:
                 runner.close()
-                self._runner = None
 
     @staticmethod
     def _prices(root):
@@ -117,43 +190,45 @@ class StreamingLLM:
         return {}
 
     def checkpoint(self):
-        write_json(self.output / 'budget.json', {'logical_calls': self.counts, 'deadline': self.deadline})
+        with self._get_state_lock():
+            write_json(self.output / 'budget.json', {'logical_calls': dict(self.counts), 'deadline': self.deadline})
 
     def _record(self, record):
-        self.records.append(record)
-        with (self.output / 'usage.jsonl').open('a', encoding='utf-8') as handle:
-            handle.write(json.dumps(record, ensure_ascii=False) + '\n')
-            handle.flush()
-            os.fsync(handle.fileno())
-        groups = {}
-        known_extra_order = (
-            'query_generalization',
-            'seed',
-            'router',
-            'variant',
-            'variant_planner',
-            'variant_v2_buggy',
-            'variant_v2_fixed',
-            'variant_critic',
-        )
-        observed = {r.get('phase') for r in self.records if r.get('phase')}
-        ordered_extra = [p for p in known_extra_order if p in observed]
-        unknown_extra = sorted(
-            observed - {'analysis', 'query', 'total'} - set(known_extra_order)
-        )
-        phases = ('analysis', 'query') + tuple(ordered_extra) + tuple(unknown_extra) + ('total',)
-        for phase in phases:
-            rows = [r for r in self.records if phase == 'total' or r['phase'] == phase]
-            groups[phase] = {'physical_requests': len(rows),
-                'known_total_tokens': sum((r.get('usage') or {}).get('total_tokens', 0) for r in rows),
-                'known_input_tokens': sum((r.get('usage') or {}).get('input_tokens', 0) for r in rows),
-                'known_output_tokens': sum((r.get('usage') or {}).get('output_tokens', 0) for r in rows),
-                'known_cached_tokens': sum(((r.get('usage') or {}).get('input_token_details') or {}).get('cache_read', 0) for r in rows),
-                'known_reasoning_tokens': sum(((r.get('usage') or {}).get('output_token_details') or {}).get('reasoning', 0) for r in rows),
-                'unknown_usage_requests': sum(r['usage'] is None for r in rows),
-                'unknown_cost_requests': sum(r['cost'] is None for r in rows),
-                'known_cost_by_currency': {'CNY': sum(r['cost'] or 0 for r in rows)}}
-        write_json(self.output / 'usage_summary.json', groups)
+        with self._get_state_lock():
+            self.records.append(record)
+            with (self.output / 'usage.jsonl').open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+                handle.flush()
+                os.fsync(handle.fileno())
+            groups = {}
+            known_extra_order = (
+                'query_generalization',
+                'seed',
+                'router',
+                'variant',
+                'variant_planner',
+                'variant_v2_buggy',
+                'variant_v2_fixed',
+                'variant_critic',
+            )
+            observed = {r.get('phase') for r in self.records if r.get('phase')}
+            ordered_extra = [p for p in known_extra_order if p in observed]
+            unknown_extra = sorted(
+                observed - {'analysis', 'query', 'total'} - set(known_extra_order)
+            )
+            phases = ('analysis', 'query') + tuple(ordered_extra) + tuple(unknown_extra) + ('total',)
+            for phase in phases:
+                rows = [r for r in self.records if phase == 'total' or r['phase'] == phase]
+                groups[phase] = {'physical_requests': len(rows),
+                    'known_total_tokens': sum((r.get('usage') or {}).get('total_tokens', 0) for r in rows),
+                    'known_input_tokens': sum((r.get('usage') or {}).get('input_tokens', 0) for r in rows),
+                    'known_output_tokens': sum((r.get('usage') or {}).get('output_tokens', 0) for r in rows),
+                    'known_cached_tokens': sum(((r.get('usage') or {}).get('input_token_details') or {}).get('cache_read', 0) for r in rows),
+                    'known_reasoning_tokens': sum(((r.get('usage') or {}).get('output_token_details') or {}).get('reasoning', 0) for r in rows),
+                    'unknown_usage_requests': sum(r['usage'] is None for r in rows),
+                    'unknown_cost_requests': sum(r['cost'] is None for r in rows),
+                    'known_cost_by_currency': {'CNY': sum(r['cost'] or 0 for r in rows)}}
+            write_json(self.output / 'usage_summary.json', groups)
 
     @timed('llm.logical_call', 'llm')
     def call(self, messages, tools, phase):
@@ -173,13 +248,15 @@ class StreamingLLM:
             maximum = self.limits.generalization_max_query_model_calls
         else:
             maximum = self.limits.max_query_model_calls
-        self.counts.setdefault(phase, 0)
-        remaining(self.deadline, 1)
-        if self.counts[phase] >= maximum:
-            raise BudgetExceeded(phase + ' model-call limit')
-        self.counts[phase] += 1
-        self.checkpoint()
-        logical = f'{phase}-{self.counts[phase]:03d}'
+        with self._get_state_lock():
+            self.counts.setdefault(phase, 0)
+            remaining(self.deadline, 1)
+            if self.counts[phase] >= maximum:
+                raise BudgetExceeded(phase + ' model-call limit')
+            self.counts[phase] += 1
+            call_seq = self.counts[phase]
+            self.checkpoint()
+        logical = f'{phase}-{call_seq:03d}'
         archive = self.output / 'calls' / logical
         write_json(archive / 'messages.json', messages_to_dict(messages))
         attempts = 0
@@ -240,13 +317,12 @@ class StreamingLLM:
                 finally:
                     await stream.aclose()
             try:
-                bound = self.model.bind_tools(tools) if tools else self.model
+                thread_model, thread_runner = self._get_thread_runtime()
+                bound = thread_model.bind_tools(tools) if tools else thread_model
                 print(f'\n[{logical} request {attempts}]', flush=True)
-                if getattr(self, '_runner', None) is None:
-                    self._runner = asyncio.Runner()
                 with timing_span('llm.physical_request', 'llm', phase=phase,
                                  logical_call_id=logical, retry_index=attempts - 1):
-                    self._runner.run(consume(bound), context=copy_context())
+                    thread_runner.run(consume(bound), context=copy_context())
                 if aggregate is None:
                     raise TransientLLMError('Empty stream')
                 message = message_chunk_to_message(aggregate)

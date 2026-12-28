@@ -7,14 +7,14 @@ We present our empirical findings for RQ1--RQ4. \tbd{[Placeholder note: All nume
 \label{sec:rq1}
 
 \paragraph{Reliability of the Unseen Variant Suite.}
-Across the \tbd{[N]} benchmark CVEs, Stage~2 constructs \tbd{[V\_train]} training variants in $\mathcal{V}_{\text{train}}$ and \tbd{[V\_test]} strictly unseen test variants in $\mathcal{V}_{\text{test}}$ (\tbd{[P\_pos]} positive and \tbd{[P\_neg]} negative). Manual double-blind auditing of \tbd{60} stratified random variants from $\mathcal{V}_{\text{test}}$ confirms a ground-truth label accuracy of \tbd{--.-\%} with an inter-rater agreement of Cohen's $\kappa = \text{\tbd{0.--}}$, validating $\mathcal{V}_{\text{test}}$ as a reliable unseen benchmark.
+Across the \tbd{[N]} benchmark CVEs, the independent offline clean-room pipeline constructs and freezes \tbd{[V\_test]} unseen test variants in $\mathcal{V}_{\text{test}}$ (\tbd{[P\_pos]} vulnerable and \tbd{[P\_neg]} safe, averaging \tbd{--.-} verified variants per CVE). Manual double-blind auditing of \tbd{60} stratified random variants from $\mathcal{V}_{\text{test}}$ confirms a ground-truth label accuracy of \tbd{--.-\%} with an inter-rater agreement of Cohen's $\kappa = \text{\tbd{0.--}}$, and Official CodeQL passes \tbd{--.-\%} of them as a sanity check. Post-hoc overlap auditing against \systemname{}'s Stage~2 training suite $\mathcal{V}_{\text{train}}$ confirms low structural/API overlap (\tbd{--.-\%} flagged as high-similarity).
 
 \paragraph{Overall Generalization Performance.}
-Table~\ref{tab:rq1-overall} reports original-commit verification rates and compares generalization across the unseen official CodeQL test suites and the unseen variant suite $\mathcal{V}_{\text{test}}$, evaluated over rules that pass original-commit verification (Equation~\eqref{eq:commit-check}). On the originating commits, \systemname{} achieves a \tbd{--.-\%} verification rate (\tbd{--}/\tbd{N}), matching \systemname{}-Init and comparing favorably against QLCoder (\tbd{--.-\%}, \tbd{--}/\tbd{N}) and Official CodeQL (\tbd{--.-\%}, \tbd{--}/\tbd{N}). On the unseen official CodeQL security test suites---where all three automated synthesis methods are strictly blind---the verified rules from \systemname{} reach \tbd{--.-\%} F1 (\tbd{--.-\%} Precision, \tbd{--.-\%} Recall), outperforming QLCoder (\tbd{--.-\%} F1) by \tbd{+--.-} percentage points and \systemname{}-Init (\tbd{--.-\%} F1) by \tbd{+--.-} percentage points. On the unseen variant suite $\mathcal{V}_{\text{test}}$, \systemname{} attains \tbd{--.-\%} F1 while reducing false positives from \tbd{--} (QLCoder) and \tbd{--} (\systemname{}-Init) to \tbd{--} and cutting false negatives from \tbd{--} / \tbd{--} to \tbd{--}. Restricting the comparison to the common subset of \tbd{--} CVEs verified by both QLCoder and \systemname{} yields consistent gains (\tbd{--.-\%} vs.\ \tbd{--.-\%} F1 on official suites and \tbd{--.-\%} vs.\ \tbd{--.-\%} F1 on $\mathcal{V}_{\text{test}}$). \tbd{[Insert brief CWE-level trend observation once results arrive.]}
+Table~\ref{tab:rq1-overall} reports original-commit verification rates and compares generalization across the unseen official CodeQL test suites and the unseen variant suite $\mathcal{V}_{\text{test}}$, evaluated over rules passing original-commit verification (Equation~\eqref{eq:commit-check}). On the originating commits, \systemname{} achieves a \tbd{--.-\%} verification rate (\tbd{--}/\tbd{N}), matching \systemname{}-Init and comparing favorably against QLCoder (\tbd{--.-\%}, \tbd{--}/\tbd{N}) and Official CodeQL (\tbd{--.-\%}, \tbd{--}/\tbd{N}). On the unseen official CodeQL security test suites---where all three automated synthesis methods are strictly blind---the verified rules from \systemname{} reach \tbd{--.-\%} F1 (\tbd{--.-\%} Precision, \tbd{--.-\%} Recall), outperforming QLCoder (\tbd{--.-\%} F1) by \tbd{+--.-} percentage points and \systemname{}-Init (\tbd{--.-\%} F1) by \tbd{+--.-} percentage points. On the independent clean-room suite $\mathcal{V}_{\text{test}}$, \systemname{} attains \tbd{--.-\%} F1 while reducing false positives from \tbd{--} (QLCoder) and \tbd{--} (\systemname{}-Init) to \tbd{--} and cutting false negatives from \tbd{--} / \tbd{--} to \tbd{--}. Both consistency checks confirm these gains: restricting to the common subset of \tbd{--} CVEs verified by both QLCoder and \systemname{} yields \tbd{--.-\%} vs.\ \tbd{--.-\%} F1 on official suites and \tbd{--.-\%} vs.\ \tbd{--.-\%} F1 on $\mathcal{V}_{\text{test}}$, and filtering $\mathcal{V}_{\text{test}}$ to the strict low-overlap subset preserves \systemname{}'s F1 at \tbd{--.-\%} vs.\ \tbd{--.-\%} for QLCoder.
 
 \begin{table}[b]
   \centering
-  \caption{Overall generalization comparison across original CVE commits, unseen official CodeQL test suites (macro-averaged over verified CVEs), and the unseen variant suite $\mathcal{V}_{\text{test}}$. Generalization is evaluated on rules passing original-commit verification (\textbf{Verified}, Eq.~\eqref{eq:commit-check}). Official CodeQL is marked \mbox{---} on official suites because those suites serve as its own regression tests.}
+  \caption{Overall generalization comparison across original CVE commits, unseen official CodeQL test suites (macro-averaged over verified CVEs), and the independent clean-room variant suite $\mathcal{V}_{\text{test}}$. Generalization is evaluated on rules passing original-commit verification (\textbf{Verified}, Eq.~\eqref{eq:commit-check}). Official CodeQL is marked \mbox{---} on official suites because those suites serve as its own regression tests.}
   \label{tab:rq1-overall}
   \footnotesize
   \setlength{\tabcolsep}{3.0pt}
@@ -34,31 +34,10 @@ Table~\ref{tab:rq1-overall} reports original-commit verification rates and compa
   \end{tabular*}
 \end{table}
 
-\paragraph{Four-Component Diagnostic Breakdown.}
-To diagnose \emph{why} single-commit baselines fail to generalize, Table~\ref{tab:rq1-tuple-diag} disaggregates pass rates on $\mathcal{V}_{\text{test}}$ across $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ by polarity (\textbf{Pos} for vulnerable variants and \textbf{Neg} for safe variants; Propagation variants are all positive). \tbd{[Explain which components exhibit the largest gaps between QLCoder/\systemname{}-Init and \systemname{}---e.g., cross-library sink recall under Sink-Pos, interprocedural/container tracking under Propagation-Pos, and false positives on alternative valid defenses or safe API modes under Barrier-Neg and Sink-Neg.]}
+\paragraph{Failure Mode Attribution and Cross-CVE Real-World Transfer.}
+To understand \emph{why} single-commit baselines fall short on $\mathcal{V}_{\text{test}}$, we categorize the failed test cases (FNs and FPs) of QLCoder and \systemname{}-Init into five failure modes: Source over-/under-constraining (\tbd{--.-\%}), missing equivalent or subtype Sinks (\tbd{--.-\%}), broken interprocedural/container Propagation (\tbd{--.-\%}), misclassified Barriers or guards (\tbd{--.-\%}), and multi-factor Composite scenarios (\tbd{--.-\%}). \tbd{[Insert lightweight failure-attribution bar chart and concise discussion of which failure modes \systemname{} reduces most sharply.]} Furthermore, in leave-one-out Cross-CVE Real-World Transfer across \tbd{[C]} same-mechanism vulnerability clusters (\tbd{[P]} cross-project pairs), rules from \systemname{} transfer successfully to unseen real-world repositories in \tbd{--.-\%} of pairs, outperforming QLCoder (\tbd{--.-\%}) and \systemname{}-Init (\tbd{--.-\%}).
 
-\begin{table}[t]
-  \centering
-  \caption{Four-component generalization diagnosis on the unseen variant suite $\mathcal{V}_{\text{test}}$ (evaluated on verified rules). \textbf{Pos (\%)} and \textbf{Neg (\%)} report pass rates on positive (vulnerable) and negative (safe) variants, respectively; \textbf{Overall Pass (\%)} reports the total pass rate across all unseen variants. Propagation variants are all positive.}
-  \label{tab:rq1-tuple-diag}
-  \footnotesize
-  \setlength{\tabcolsep}{3.5pt}
-  \renewcommand{\arraystretch}{1.15}
-  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l r r r r r r r r@{}}
-    \toprule
-    \multirow{2}{*}{\textbf{Method}} & \multicolumn{2}{c}{\textbf{Source ($\mathcal{S}$)}} & \multicolumn{2}{c}{\textbf{Sink ($\mathcal{K}$)}} & \textbf{Prop.\ ($\mathcal{P}$)} & \multicolumn{2}{c}{\textbf{Barrier ($\mathcal{B}$)}} & \textbf{Overall} \\
-    \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-6} \cmidrule(lr){7-8} \cmidrule(lr){9-9}
-     & \textbf{Pos (\%)} & \textbf{Neg (\%)} & \textbf{Pos (\%)} & \textbf{Neg (\%)} & \textbf{Pos (\%)} & \textbf{Pos (\%)} & \textbf{Neg (\%)} & \textbf{Pass (\%)} \\
-    \midrule
-    QLCoder~\cite{qlcoder} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
-    \systemname{}-Init ($Q_0$) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
-    \midrule
-    \textbf{\systemname{}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} \\
-    \bottomrule
-  \end{tabular*}
-\end{table}
-
-\noindent\textbf{RQ1 Summary:} \tbd{[One-sentence headline takeaway summarizing \systemname{}'s F1 improvements on unseen official suites and $\mathcal{V}_{\text{test}}$ and its balanced gains across $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$.]}
+\noindent\textbf{RQ1 Summary:} \tbd{[One-sentence headline takeaway summarizing \systemname{}'s F1 improvements on unseen official suites, independent clean-room $\mathcal{V}_{\text{test}}$ (including strict low-overlap and composite cases), and cross-CVE real-world transfer.]}
 
 \subsection{RQ2: Real-World Vulnerability Variant Detection}
 \label{sec:rq2}
@@ -154,40 +133,35 @@ Table~\ref{tab:rq3-cost} summarizes the end-to-end runtime, logical LLM invocati
 \subsection{RQ4: Ablation Study}
 \label{sec:rq4}
 
-Table~\ref{tab:rq4-ablation} presents the controlled ablation results on the strictly unseen variant suite $\mathcal{V}_{\text{test}}$ and unseen official CodeQL test suites, freezing Stage~1--2 outputs and varying only Stage~3 feedback.
+Table~\ref{tab:rq4-ablation} presents the controlled ablation results across the five configurations, contrasting performance on the shared training suite $\mathcal{V}_{\text{train}}$ against the strictly unseen official CodeQL test suites and the independent clean-room suite $\mathcal{V}_{\text{test}}$. All ablated configurations retain original-repository validity under Equation~\eqref{eq:commit-check} due to our regression safeguard.
 
-\paragraph{Orthogonal Contributions of the Four Strategy Dimensions.}
-Comparing \texttt{w/o Source}, \texttt{w/o Sink}, \texttt{w/o Propagation}, and \texttt{w/o Barrier} against \systemname{}~(Full) yields a clear diagonal pattern across the four component columns of $\mathcal{V}_{\text{test}}$: removing strategies targeting component $c \in \{\mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B}\}$ causes the sharpest drop on unseen held-out variants of that exact component (\mbox{\tbd{--.-\%}} for $\mathcal{S}$, \mbox{\tbd{--.-\%}} for $\mathcal{K}$, \mbox{\tbd{--.-\%}} for $\mathcal{P}$, and \mbox{\tbd{--.-\%}} for $\mathcal{B}$), alongside a consistent F1 decrease on the unseen official test suites. This confirms that all four dimensions contribute complementary, non-redundant generalization signals.
+\paragraph{Value of Structured Strategies and API-Catalog Grounding.}
+Compared with \systemname{}-Init (\tbd{--.-\%} F1 on official suites, \tbd{--.-\%} F1 on $\mathcal{V}_{\text{test}}$), free-form variant generation without our 13 strategies or security API catalog (\texttt{\systemname{}-Unstructured}) brings only modest improvement (\tbd{--.-\%} / \tbd{--.-\%} F1), trailing \systemname{}~(Full) by \tbd{--.-} / \tbd{--.-} percentage points. \tbd{[Explain how unstructured variants repeat surface rewrites while missing cross-library sinks, broken guards, and safe API modes.]}
 
-\paragraph{Source-Hiding Feedback and Negative Variants.}
-Exposing $\mathcal{V}_{\text{train}}$ source code directly to \textbf{Refinement Agent} (\texttt{w/o Source-Hiding}) allows the agent to inspect synthetic test implementations. \tbd{[Compare its higher pass rate on $\mathcal{V}_{\text{train}}$ (\tbd{--.-\%} vs.\ \tbd{--.-\%}) against its lower F1 on unseen $\mathcal{V}_{\text{test}}$ (\tbd{--.-\%}) and official suites (\tbd{--.-\%}), demonstrating secondary overfitting to synthetic test code.]} Conversely, removing negative strategies (\texttt{w/o Neg.\ Variants}: \texttt{S2}, \texttt{K4}, \texttt{B3}) drives precision down by \tbd{--.-} percentage points on the official suites and increases median non-target alerts on original repositories from \tbd{--} to \tbd{--}, showing that negative variants are indispensable for keeping generalization precise.
+\paragraph{Necessity of Negative Variants and Source-Hiding Feedback.}
+Removing negative variants (\texttt{\systemname{} w/o TN}) permits indiscriminate broadening of rule predicates: Precision drops by \tbd{--.-} percentage points on the official suites and \tbd{--.-} points on $\mathcal{V}_{\text{test}}$, demonstrating that negative variants (\texttt{S2}, \texttt{K4}, \texttt{B3}) are essential to prevent over-generalization. Meanwhile, exposing failing variant source code directly to \textbf{Refinement Agent} (\texttt{\systemname{}-WhiteBox}) inflates its pass rate on the seen training suite $\mathcal{V}_{\text{train}}$ to \tbd{--.-\%} (exceeding \systemname{}~Full's \tbd{--.-\%}), yet lowers unseen F1 by \tbd{--.-} points on the official suites and \tbd{--.-} points on $\mathcal{V}_{\text{test}}$---directly evidencing secondary overfitting to synthetic test implementations and confirming the value of black-box component feedback.
 
 \begin{table}[t]
   \centering
-  \caption{Controlled ablation study freezing Stage~1--2 outputs and re-running Stage~3. All variants are evaluated on unseen held-out variants ($\mathcal{V}_{\text{test}}$), unseen official CodeQL test suites, and original CVE repositories.}
+  \caption{Controlled ablation study freezing Stage~1 $(\textit{summary}, Q_0)$ and the aligned seed $(S_{\text{vuln}}, S_{\text{fix}})$. \textbf{Seen $\mathcal{V}_{\text{train}}$}: pass rate on the shared training variants (\texttt{\systemname{}-Unstructured} is marked \mbox{---} as it trains on its own free-form variants). Unseen performance is evaluated on official CodeQL test suites (macro-averaged) and the independent suite $\mathcal{V}_{\text{test}}$.}
   \label{tab:rq4-ablation}
-  \scriptsize
+  \footnotesize
   \setlength{\tabcolsep}{3.0pt}
   \renewcommand{\arraystretch}{1.15}
-  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l r r r r r r r r r r@{}}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l r r r r r r r@{}}
     \toprule
-    \multirow{2}{*}{\textbf{Configuration}} & \multicolumn{5}{c}{\textbf{Unseen $\mathcal{V}_{\text{test}}$ (\% Pass / F1)}} & \multicolumn{3}{c}{\textbf{Official Suites (Unseen)}} & \multicolumn{2}{c}{\textbf{Orig.\ Repo}} \\
-    \cmidrule(lr){2-6} \cmidrule(lr){7-9} \cmidrule(lr){10-11}
-     & \textbf{$\mathcal{S}$} & \textbf{$\mathcal{K}$} & \textbf{$\mathcal{P}$} & \textbf{$\mathcal{B}$} & \textbf{F1} & \textbf{P (\%)} & \textbf{R (\%)} & \textbf{F1 (\%)} & \textbf{Ver. (\%)} & \textbf{Med.\ NT} \\
+    \multirow{2}{*}{\textbf{Configuration}} & \textbf{Seen $\mathcal{V}_{\text{train}}$} & \multicolumn{3}{c}{\textbf{Official Test Suites (Unseen)}} & \multicolumn{3}{c}{\textbf{Unseen Variants $\mathcal{V}_{\text{test}}$}} \\
+    \cmidrule(lr){2-2} \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+     & \textbf{Pass (\%)} & \textbf{P (\%)} & \textbf{R (\%)} & \textbf{F1 (\%)} & \textbf{P (\%)} & \textbf{R (\%)} & \textbf{F1 (\%)} \\
     \midrule
-    \systemname{}-Init ($Q_0$) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
+    \systemname{}-Init \textit{(w/o Refinement)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
+    \systemname{}-Unstructured \textit{(w/o Strat.\ \& Catalog)} & --- & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
+    \systemname{} w/o TN \textit{(w/o Neg.\ Variants)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
+    \systemname{}-WhiteBox \textit{(w/o Source-Hiding)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
     \midrule
-    w/o Source (\texttt{S1}--\texttt{S2}) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    w/o Sink (\texttt{K1}--\texttt{K4}) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    w/o Propagation (\texttt{P1}--\texttt{P4}) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    w/o Barrier (\texttt{B1}--\texttt{B3}) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    \midrule
-    w/o Source-Hiding & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    w/o Neg.\ Variants (\texttt{S2,K4,B3}) & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--} \\
-    \midrule
-    \textbf{\systemname{} (Full)} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--}} \\
+    \textbf{\systemname{} (Full)} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} & \textbf{\tbd{--.-}} \\
     \bottomrule
   \end{tabular*}
 \end{table}
 
-\noindent\textbf{RQ4 Summary:} \tbd{[One-sentence headline takeaway confirming that all four strategy dimensions, source-hiding feedback, and negative-variant constraints are necessary for high unseen generalization and precision.]}
+\noindent\textbf{RQ4 Summary:} \tbd{[One-sentence headline takeaway confirming that structured strategies with API-catalog grounding, negative-variant constraints, and black-box source-hiding feedback are all essential to maximize unseen generalization without over-generalization or secondary overfitting.]}

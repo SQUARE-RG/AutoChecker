@@ -59,6 +59,16 @@ _NON_DECL_KEYWORDS = frozenset({
     'min', 'max', 'sum', 'concat', 'rank', 'strictconcat', 'strictcount',
     'strictsum', 'avg', 'unique', 'return',
 })
+_SEARCH_STOPWORDS = frozenset({
+    'class', 'module', 'predicate', 'signature', 'import', 'extends',
+    'implements', 'instanceof', 'private', 'public', 'protected',
+    'override', 'abstract', 'final', 'cached', 'inline', 'noinline',
+    'bindingset', 'deprecated', 'newtype', 'and', 'or', 'not', 'in',
+    'to', 'of', 'from', 'as', 'the', 'a', 'an', 'for', 'with',
+    'method', 'call', 'step', 'taint', 'java', 'codeql',
+})
+_IDENT_TOKEN_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_DOTTED_MODULE_RE = re.compile(r'^(?:import\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){2,})$')
 
 _INDEX_CACHE: dict[tuple[tuple[str, str], ...], 'CodeQLLibIndex'] = {}
 _INDEX_CACHE_LOCK = threading.Lock()
@@ -595,39 +605,52 @@ class CodeQLLibIndex:
         except re.error:
             return re.compile(re.escape(q), re.IGNORECASE), False
 
-    def _search_single(
+    @staticmethod
+    def _extract_search_tokens(query: str) -> list[str]:
+        seen: set[str] = set()
+        tokens: list[str] = []
+        for raw in _IDENT_TOKEN_RE.findall(query):
+            low = raw.lower()
+            if len(low) < 2 or low in _SEARCH_STOPWORDS or low in seen:
+                continue
+            seen.add(low)
+            tokens.append(raw)
+        return tokens
+
+    @staticmethod
+    def _base_bonus(rec: QLFileRecord, wants_signature: bool) -> int:
+        if not rec.is_generic_pack and not rec.is_internal:
+            return 40
+        if not rec.is_generic_pack and rec.is_internal:
+            return 20 if wants_signature else 10
+        return 35 if wants_signature else 5
+
+    def _score_exact_hits(
         self,
-        query: str,
-        path_filter: str = '',
-        max_results: int = 5,
-    ) -> str:
-        q = query.strip()
-        if not q:
-            return 'Empty query.'
+        q: str,
+        pf_low: str,
+        wants_signature: bool,
+    ) -> list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]]:
         rx, _ = self._compile_pattern(q)
         q_low = q.lower()
-        pf_low = (path_filter or '').strip().lower()
-        wants_signature = any(tok in q_low for tok in ('sig', 'signature', 'configsig', 'guardchecks'))
-
-        # Score candidate hits: (score, rec, match_kind, line_no, decl)
+        dotted_m = _DOTTED_MODULE_RE.match(q)
+        dotted_low = dotted_m.group(1).lower() if dotted_m else ''
         scored_hits: list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]] = []
 
         for rec in self.files:
             if pf_low and pf_low not in rec.logical_path.lower():
                 continue
 
-            base_bonus = 0
-            if not rec.is_generic_pack and not rec.is_internal:
-                base_bonus += 40
-            elif not rec.is_generic_pack and rec.is_internal:
-                base_bonus += 20 if wants_signature else 10
-            else:
-                base_bonus += 35 if wants_signature else 5
+            base_bonus = self._base_bonus(rec, wants_signature)
 
-            # 1. Filename / path match
+            # 1. Filename / dotted import-path match
             fname_low = rec.abs_path.name.lower()
-            if q_low == fname_low or q_low == fname_low[:-4] or (
-                len(q_low) >= 4 and q_low in fname_low
+            imp_low = rec.import_path.lower()
+            if (
+                q_low == fname_low
+                or q_low == fname_low[:-4]
+                or (len(q_low) >= 4 and q_low in fname_low)
+                or (dotted_low and (imp_low == dotted_low or imp_low.endswith('.' + dotted_low) or dotted_low in imp_low))
             ):
                 scored_hits.append((base_bonus + 95, rec, 'filename', 1, None))
 
@@ -659,6 +682,140 @@ class CodeQLLibIndex:
                 if file_body_hits >= 3:
                     break
 
+        return scored_hits
+
+    def _score_multi_token_hits(
+        self,
+        tokens: list[str],
+        pf_low: str,
+        wants_signature: bool,
+    ) -> list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]]:
+        """Fallback declaration-aware multi-token search for queries like 'IfStmt getThen getElse'."""
+        low_tokens = [t.lower() for t in tokens]
+        token_set = set(low_tokens)
+        cooccur_hits: list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]] = []
+        exact_single_hits: list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]] = []
+
+        for rec in self.files:
+            if pf_low and pf_low not in rec.logical_path.lower():
+                continue
+            base_bonus = self._base_bonus(rec, wants_signature)
+            fname_stem = rec.abs_path.stem.lower()
+            imp_low = rec.import_path.lower()
+
+            # Precompute which tokens appear in this file's declarations/path
+            file_decl_names = {d.name.lower() for d in rec.declarations}
+
+            for decl in rec.declarations:
+                dname_low = decl.name.lower()
+                parent_low = decl.parent_name.lower()
+                sig_low = decl.signature.lower()
+                doc_low = decl.doc_summary.lower()
+
+                matched_count = 0
+                exact_name_hit = False
+                exact_parent_hit = False
+                name_sub_hit = False
+                parent_sub_hit = False
+
+                for tok in low_tokens:
+                    if dname_low == tok:
+                        matched_count += 1
+                        exact_name_hit = True
+                    elif parent_low and parent_low == tok:
+                        matched_count += 1
+                        exact_parent_hit = True
+                    elif tok in dname_low:
+                        matched_count += 1
+                        name_sub_hit = True
+                    elif parent_low and tok in parent_low:
+                        matched_count += 1
+                        parent_sub_hit = True
+                    elif tok in sig_low:
+                        matched_count += 1
+                    elif tok in doc_low or tok == fname_stem or tok in imp_low:
+                        matched_count += 1
+
+                if matched_count >= 2:
+                    score = (
+                        base_bonus
+                        + matched_count * 45
+                        + (40 if exact_name_hit else (15 if name_sub_hit else 0))
+                        + (35 if exact_parent_hit else (12 if parent_sub_hit else 0))
+                        + (20 if (exact_name_hit and (exact_parent_hit or parent_sub_hit)) else 0)
+                        + (20 if (wants_signature and decl.kind == 'signature') else 0)
+                    )
+                    cooccur_hits.append((score, rec, 'declaration', decl.sig_line, decl))
+                elif dname_low in token_set:
+                    # Single-token exact declaration match (covers queries listing multiple classes
+                    # like 'class TypeFile TypePath' that live in different declarations/files).
+                    child_bonus = sum(
+                        15 for tok in low_tokens
+                        if tok != dname_low and tok in file_decl_names
+                    )
+                    score = base_bonus + 55 + child_bonus + (20 if (wants_signature and decl.kind == 'signature') else 0)
+                    exact_single_hits.append((score, rec, 'declaration', decl.sig_line, decl))
+
+        if cooccur_hits:
+            # Blend exact single-symbol hits only when distinct requested symbols live separately
+            # (co-occurring multi-token matches always rank higher).
+            return cooccur_hits + exact_single_hits
+        return exact_single_hits
+
+    def _search_single(
+        self,
+        query: str,
+        path_filter: str = '',
+        max_results: int = 5,
+    ) -> str:
+        q = query.strip()
+        if not q:
+            return 'Empty query.'
+        if _FORBIDDEN_QLL_NAME_RE.search(q) or q.lower().endswith('.ql'):
+            return (
+                f'### Lib Search: {q}\n'
+                'Official `*Query.qll` / `.ql` modules are excluded by the library boundary policy. '
+                'Search standard building-block modules instead (e.g. `Guards`, `PathSanitizer`, `FlowSources`, `DataFlow`).'
+            )
+
+        q_low = q.lower()
+        pf_low = (path_filter or '').strip().lower()
+        wants_signature = any(tok in q_low for tok in ('sig', 'signature', 'configsig', 'guardchecks'))
+        fallback_notes: list[str] = []
+
+        def _run_with_filter(cur_pf: str) -> tuple[list[tuple[int, QLFileRecord, str, int, QLDeclaration | None]], str]:
+            hits = self._score_exact_hits(q, cur_pf, wants_signature)
+            if hits:
+                return hits, ''
+            tokens = self._extract_search_tokens(q)
+            if len(tokens) == 1 and tokens[0].lower() != q_low:
+                hits = self._score_exact_hits(tokens[0], cur_pf, wants_signature)
+                if hits:
+                    return hits, f'symbol={tokens[0]!r}'
+            if len(tokens) >= 2:
+                hits = self._score_multi_token_hits(tokens, cur_pf, wants_signature)
+                if hits:
+                    return hits, f'multi-token={tokens}'
+            # Dotted module fallback on last segment (e.g. Semmle.code.java.controlflow.ControlFlowGraph -> ControlFlowGraph)
+            dotted_m = _DOTTED_MODULE_RE.match(q)
+            if dotted_m:
+                tail = dotted_m.group(1).rsplit('.', 1)[-1]
+                if tail and tail.lower() != q_low:
+                    hits = self._score_exact_hits(tail, cur_pf, wants_signature)
+                    if hits:
+                        return hits, f'module-tail={tail!r}'
+            return [], ''
+
+        scored_hits, mode_note = _run_with_filter(pf_low)
+        if mode_note:
+            fallback_notes.append(mode_note)
+        if not scored_hits and pf_low:
+            scored_hits, mode_note2 = _run_with_filter('')
+            if scored_hits:
+                fallback_notes.append(f'0 hits under path_filter={path_filter!r}; expanded to all standard libraries')
+                if mode_note2:
+                    fallback_notes.append(mode_note2)
+
         if not scored_hits:
             filt_note = f' (path_filter={path_filter!r})' if pf_low else ''
             return (
@@ -686,7 +843,8 @@ class CodeQLLibIndex:
         if len(selected) < limit:
             selected.extend(overflow[:limit - len(selected)])
 
-        blocks = [f'### Lib Search: {q} ({len(scored_hits)} match(es), showing top {len(selected)})']
+        note_suffix = f' [{"; ".join(fallback_notes)}]' if fallback_notes else ''
+        blocks = [f'### Lib Search: {q} ({len(scored_hits)} match(es), showing top {len(selected)}){note_suffix}']
         for rank, (_score, rec, kind, line_no, decl) in enumerate(selected, start=1):
             head = f'[{rank}] {rec.logical_path} ({len(rec.lines)} lines) | {self._header_note(rec)}'
             if kind == 'filename':

@@ -197,6 +197,69 @@ class StreamingTests(unittest.TestCase):
         with self.assertRaises(BudgetExceeded):
             self.gateway.call([], [], 'variant_planner')
 
+    def test_concurrent_v2_phase_calls_thread_safe_and_inherit_timing_context(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import json
+        from autoql.timing import CURRENT, TimingRecorder, submit_with_context, timing_span
+
+        class ConcurrentAsyncModel:
+            def __init__(self):
+                self.in_flight = 0
+                self.max_in_flight = 0
+
+            def bind_tools(self, tools):
+                return self
+
+            async def astream(self, messages, **kwargs):
+                self.in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.in_flight)
+                try:
+                    await asyncio.sleep(0.05)
+                    tag = messages[0].content if messages else 'x'
+                    yield AIMessageChunk(content=f'ok-{tag}', usage_metadata={
+                        'input_tokens': 50, 'output_tokens': 10, 'total_tokens': 60,
+                        'input_token_details': {'cache_read': 20},
+                        'output_token_details': {'reasoning': 4},
+                    })
+                finally:
+                    self.in_flight -= 1
+
+        model_a = ConcurrentAsyncModel()
+        model_b = ConcurrentAsyncModel()
+        created = iter([model_a, model_b])
+        self.gateway.model = model_a
+        self.gateway._model_factory = lambda: next(created, model_b)
+        self.gateway._init_thread_id = -1  # force worker threads to use _model_factory
+
+        recorder = TimingRecorder()
+        recorder.attach(self.gateway.output)
+        tok = CURRENT.set(recorder)
+        try:
+            with timing_span('stage2.variant_build', 'step'):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = submit_with_context(
+                        pool, self.gateway.call, [HumanMessage(content='b1')], [], 'variant_v2_buggy'
+                    )
+                    f2 = submit_with_context(
+                        pool, self.gateway.call, [HumanMessage(content='f1')], [], 'variant_v2_fixed'
+                    )
+                    r1, r2 = f1.result(), f2.result()
+        finally:
+            CURRENT.reset(tok)
+
+        self.assertEqual(r1.content, 'ok-b1')
+        self.assertEqual(r2.content, 'ok-f1')
+        summary = json.loads((self.gateway.output / 'usage_summary.json').read_text(encoding='utf-8'))
+        self.assertEqual(summary['variant_v2_buggy']['physical_requests'], 1)
+        self.assertEqual(summary['variant_v2_fixed']['physical_requests'], 1)
+        self.assertEqual(summary['total']['known_total_tokens'], 120)
+        # Verify worker thread timing spans inherited the parent stage2.variant_build span
+        events = [json.loads(l) for l in (self.gateway.output / 'timing_events.jsonl').read_text().splitlines() if l]
+        parent_ids = {e['span_id'] for e in events if e['name'] == 'stage2.variant_build' and e['event'] == 'start'}
+        llm_starts = [e for e in events if e['name'] == 'llm.logical_call' and e['event'] == 'start']
+        self.assertEqual(len(llm_starts), 2)
+        self.assertTrue(all(e['parent_id'] in parent_ids for e in llm_starts))
+
 
 if __name__ == '__main__':
     unittest.main()
