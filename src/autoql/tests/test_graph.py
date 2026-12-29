@@ -721,6 +721,102 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(len(soft_refusal_msgs), 1)
             self.assertIn('Tool `search_docs` was not executed', soft_refusal_msgs[0])
 
+    def test_fatal_compile_metadata_warning_routes_to_compile_repair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(output_dir=tmp, buggy_commit='oldcommit',
+                fix_commit='newcommit', cve_id='private-label',
+                buggy_db_path='old', fixed_db_path='new')
+
+            class WarningCompiler:
+                pack = root / 'ql'
+                def __init__(self):
+                    self.compile_calls = 0
+                    self.analyze_calls = 0
+                def compile(self, *args):
+                    self.compile_calls += 1
+                    if self.compile_calls == 1:
+                        return {
+                            'returncode': 0,
+                            'stdout': '',
+                            'stderr': (
+                                "WARNING: A problem query must define precisely one query clause. (candidate-1.ql:1,1-13,4)\n"
+                                "WARNING: unused predicate 'isSanitizer' (candidate-1.ql:185,13-24)\n"
+                            ),
+                        }
+                    # Harmless warnings alone must still pass compilation
+                    return {
+                        'returncode': 0,
+                        'stdout': '',
+                        'stderr': "WARNING: unused predicate 'helper' (candidate-2.ql:10,1-15)\n",
+                    }
+                def analyze(self, *args):
+                    self.analyze_calls += 1
+                    return {'runs': []}, {'returncode': 0}
+
+            compiler = WarningCompiler()
+            llm = FakeLLM([AIMessage(content=QUERY), AIMessage(content=QUERY)])
+            state = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm,
+                RetrievalContext(root, Limits()),
+                compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}, granularity='function'),
+                Limits(),
+            )
+            self.assertEqual(state['final_status'], 'query_verified')
+            self.assertEqual(compiler.compile_calls, 2)
+            self.assertEqual(compiler.analyze_calls, 2)  # only candidate 2 analyzed (buggy + fixed)
+            self.assertEqual(state['compile_repairs'], 1)
+            self.assertIn('Query Metadata / Result-Pattern Error', llm.seen[1][1].content)
+
+    def test_analyze_metadata_error_routes_to_compile_repair_not_infra_crash(self):
+        from autoql.query_agent.codeql import (
+            QueryMetadataAnalysisError,
+            is_query_metadata_analysis_error,
+        )
+
+        self.assertTrue(is_query_metadata_analysis_error(
+            'A fatal error occurred: Could not process query metadata ... [INVALID_RESULT_PATTERNS]'
+        ))
+        self.assertFalse(is_query_metadata_analysis_error('Database execution failed: OOM'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(output_dir=tmp, buggy_commit='oldcommit',
+                fix_commit='newcommit', cve_id='private-label',
+                buggy_db_path='old', fixed_db_path='new')
+
+            class MetadataFailAnalyzeCompiler:
+                pack = root / 'ql'
+                def __init__(self):
+                    self.analyze_calls = 0
+                def compile(self, *args):
+                    return {'returncode': 0, 'stderr': '', 'stdout': ''}
+                def analyze(self, *args):
+                    self.analyze_calls += 1
+                    if self.analyze_calls == 1:
+                        raise QueryMetadataAnalysisError(
+                            'CodeQL query metadata/result-pattern error: [INVALID_RESULT_PATTERNS]'
+                        )
+                    return {'runs': []}, {'returncode': 0}
+
+            compiler = MetadataFailAnalyzeCompiler()
+            llm = FakeLLM([AIMessage(content=QUERY), AIMessage(content=QUERY)])
+            state = run_query(
+                task,
+                {'vulnerability_summary': 'Unsafe operation.', 'evidence': []},
+                llm,
+                RetrievalContext(root, Limits()),
+                compiler,
+                SimpleNamespace(evaluate=lambda *args: {'verified': True}, granularity='function'),
+                Limits(),
+            )
+            self.assertEqual(state['final_status'], 'query_verified')
+            self.assertEqual(state['compile_repairs'], 1)
+            self.assertIn('INVALID_RESULT_PATTERNS', llm.seen[1][1].content)
+
 
 if __name__ == '__main__':
     unittest.main()

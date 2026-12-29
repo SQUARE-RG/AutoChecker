@@ -135,8 +135,8 @@ Table~\ref{tab:rq3-cost} summarizes the end-to-end runtime, logical LLM invocati
 
 Table~\ref{tab:rq4-ablation} presents the controlled ablation results across the five configurations, contrasting performance on the shared training suite $\mathcal{V}_{\text{train}}$ against the strictly unseen official CodeQL test suites and the independent clean-room suite $\mathcal{V}_{\text{test}}$. All ablated configurations retain original-repository validity under Equation~\eqref{eq:commit-check} due to our regression safeguard.
 
-\paragraph{Value of Structured Strategies and API-Catalog Grounding.}
-Compared with \systemname{}-Init (\tbd{--.-\%} F1 on official suites, \tbd{--.-\%} F1 on $\mathcal{V}_{\text{test}}$), free-form variant generation without our 13 strategies or security API catalog (\texttt{\systemname{}-Unstructured}) brings only modest improvement (\tbd{--.-\%} / \tbd{--.-\%} F1), trailing \systemname{}~(Full) by \tbd{--.-} / \tbd{--.-} percentage points. \tbd{[Explain how unstructured variants repeat surface rewrites while missing cross-library sinks, broken guards, and safe API modes.]}
+\paragraph{Value of Structured Strategies and the API Knowledge Base.}
+Compared with \systemname{}-Init (\tbd{--.-\%} F1 on official suites, \tbd{--.-\%} F1 on $\mathcal{V}_{\text{test}}$), free-form variant generation without our 13 strategies or security API knowledge base (\texttt{\systemname{}-Unstructured}) brings only modest improvement (\tbd{--.-\%} / \tbd{--.-\%} F1), trailing \systemname{}~(Full) by \tbd{--.-} / \tbd{--.-} percentage points. \tbd{[Explain how unstructured variants repeat surface rewrites while missing cross-library sinks, broken guards, and safe API modes.]}
 
 \paragraph{Necessity of Negative Variants and Source-Hiding Feedback.}
 Removing negative variants (\texttt{\systemname{} w/o TN}) permits indiscriminate broadening of rule predicates: Precision drops by \tbd{--.-} percentage points on the official suites and \tbd{--.-} points on $\mathcal{V}_{\text{test}}$, demonstrating that negative variants (\texttt{S2}, \texttt{K4}, \texttt{B3}) are essential to prevent over-generalization. Meanwhile, exposing failing variant source code directly to \textbf{Refinement Agent} (\texttt{\systemname{}-WhiteBox}) inflates its pass rate on the seen training suite $\mathcal{V}_{\text{train}}$ to \tbd{--.-\%} (exceeding \systemname{}~Full's \tbd{--.-\%}), yet lowers unseen F1 by \tbd{--.-} points on the official suites and \tbd{--.-} points on $\mathcal{V}_{\text{test}}$---directly evidencing secondary overfitting to synthetic test implementations and confirming the value of black-box component feedback.
@@ -155,7 +155,7 @@ Removing negative variants (\texttt{\systemname{} w/o TN}) permits indiscriminat
      & \textbf{Pass (\%)} & \textbf{P (\%)} & \textbf{R (\%)} & \textbf{F1 (\%)} & \textbf{P (\%)} & \textbf{R (\%)} & \textbf{F1 (\%)} \\
     \midrule
     \systemname{}-Init \textit{(w/o Refinement)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
-    \systemname{}-Unstructured \textit{(w/o Strat.\ \& Catalog)} & --- & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
+    \systemname{}-Unstructured \textit{(w/o Strat.\ \& API KB)} & --- & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
     \systemname{} w/o TN \textit{(w/o Neg.\ Variants)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
     \systemname{}-WhiteBox \textit{(w/o Source-Hiding)} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} & \tbd{--.-} \\
     \midrule
@@ -164,4 +164,4 @@ Removing negative variants (\texttt{\systemname{} w/o TN}) permits indiscriminat
   \end{tabular*}
 \end{table}
 
-\noindent\textbf{RQ4 Summary:} \tbd{[One-sentence headline takeaway confirming that structured strategies with API-catalog grounding, negative-variant constraints, and black-box source-hiding feedback are all essential to maximize unseen generalization without over-generalization or secondary overfitting.]}
+\noindent\textbf{RQ4 Summary:} \tbd{[One-sentence headline takeaway confirming that structured strategies with the security API knowledge base, negative-variant constraints, and black-box source-hiding feedback are all essential to maximize unseen generalization without over-generalization or secondary overfitting.]}

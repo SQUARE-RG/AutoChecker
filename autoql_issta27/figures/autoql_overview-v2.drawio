@@ -76,7 +76,7 @@
         <mxCell id="52" value="&lt;div style='line-height:1.25;'&gt;&lt;b&gt;13 Strategies &lt;i&gt;T&lt;/i&gt;&lt;/b&gt;&lt;br/&gt;⟨&lt;i&gt;S, K, P, B&lt;/i&gt;⟩&lt;/div&gt;" style="rounded=1;arcSize=16;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=#115E59;" vertex="1" parent="1">
           <mxGeometry x="451" y="88" width="114" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="53" value="&lt;div style='line-height:1.25;'&gt;&lt;b&gt;Security API&lt;/b&gt;&lt;br/&gt;Catalog&lt;/div&gt;" style="rounded=1;arcSize=16;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=#115E59;" vertex="1" parent="1">
+        <mxCell id="53" value="&lt;div style='line-height:1.25;'&gt;&lt;b&gt;Security API&lt;/b&gt;&lt;br/&gt;Knowledge Base&lt;/div&gt;" style="rounded=1;arcSize=16;whiteSpace=wrap;html=1;fillColor=#F0FDFA;strokeColor=#0D9488;strokeWidth=1.3;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10.3;fontColor=#115E59;" vertex="1" parent="1">
           <mxGeometry x="571" y="88" width="112" height="34" as="geometry"/>
         </mxCell>
 
@@ -101,8 +101,8 @@
           <mxGeometry x="459" y="254" width="216" height="58" as="geometry"/>
         </mxCell>
 
-        <!-- Step 3: Catalog-Grounded Generation & Verification -->
-        <mxCell id="61" value="&lt;div style='line-height:1.28;'&gt;&lt;b&gt;(3) Catalog Gen &amp;amp; Verification&lt;/b&gt;&lt;br/&gt;Neutral names + API catalog&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#818CF8;strokeWidth=1.3;align=center;verticalAlign=top;spacingTop=5;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=11.3;fontColor=#0F172A;" vertex="1" parent="1">
+        <!-- Step 3: KB-Guided Generation & Verification -->
+        <mxCell id="61" value="&lt;div style='line-height:1.28;'&gt;&lt;b&gt;(3) KB-Guided Gen &amp;amp; Verification&lt;/b&gt;&lt;br/&gt;Neutral names + API knowledge base&lt;/div&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#818CF8;strokeWidth=1.3;align=center;verticalAlign=top;spacingTop=5;spacingLeft=4;spacingRight=4;fontFamily=Helvetica;fontSize=10.8;fontColor=#0F172A;" vertex="1" parent="1">
           <mxGeometry x="459" y="328" width="216" height="76" as="geometry"/>
         </mxCell>
         <mxCell id="62" value="Compile (javac) + Label Verification" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.2;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=10;fontStyle=1;fontColor=#92400E;" vertex="1" parent="1">

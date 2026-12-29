@@ -14,6 +14,7 @@ from autoql.query_agent.attempt_loop import (
     compile_candidate_query,
     compute_attempt_pacing,
     finish_with_best_or_exhausted,
+    format_query_metadata_error_feedback,
     make_best_snapshot,
     orig_non_target_alert_count,
     persist_query_state,
@@ -22,6 +23,7 @@ from autoql.query_agent.attempt_loop import (
     run_model_turn,
     run_tool_turn,
 )
+from autoql.query_agent.codeql import QueryMetadataAnalysisError
 from autoql.query_agent.codeql_lib_index import CodeQLLibContext
 from autoql.query_agent.lsp_client import CodeQLLspClient
 from autoql.query_agent.semantic_report import build_semantic_report
@@ -244,9 +246,32 @@ def run_refinement(
 
     def verify(state):
         candidate = state['candidate_count']
-        old, old_run, new, new_run, _timed_out_side, timeout_exc = analyze_original_databases(
-            task, codeql, state['query_path'], candidate
-        )
+        try:
+            old, old_run, new, new_run, _timed_out_side, timeout_exc = analyze_original_databases(
+                task, codeql, state['query_path'], candidate
+            )
+        except QueryMetadataAnalysisError as exc:
+            fb = format_query_metadata_error_feedback(str(exc))
+            if state.get('resume_from_q0_mode') and state.get('best_query') is None:
+                return {
+                    'final_status': 'needs_review',
+                    'stop_reason': 'resume_q0_compile_failed',
+                    'feedback': fb,
+                    'route': 'finish',
+                }
+            gen_compile = int(state.get('gen_compile_repairs', 0))
+            if gen_compile >= limits.generalization_max_compile_repairs:
+                return finish_with_best_or_exhausted(
+                    state, stop_reason_if_best='compile_budget_exhausted_fallback'
+                )
+            return {
+                'generation_phase': 'compile_repair',
+                'feedback': fb,
+                'history': state['history'] + [
+                    f'Candidate {candidate}: query metadata/result-pattern error during analysis'
+                ],
+                'route': 'prep',
+            }
         if timeout_exc is not None:
             # Stage 3 already has best_query (or resume_from_q0 Q0); propagate so top-level
             # fallback restores best_query cleanly.

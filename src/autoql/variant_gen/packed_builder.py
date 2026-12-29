@@ -833,6 +833,135 @@ def _dedupe_cp_entries(units: list[dict[str, Any]]) -> str:
     return os.pathsep.join(ordered)
 
 
+_HELPER_IMPORT_RE = re.compile(
+    r'^\s*import\s+(static\s+)?([A-Za-z_][\w.]*(?:\.\*)?)\s*;',
+    re.MULTILINE,
+)
+_HELPER_PKG_RE = re.compile(r'^\s*package\s+([A-Za-z_][\w.]*)\s*;', re.MULTILINE)
+_JAVA_COMMENT_OR_STRING_RE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    re.DOTALL,
+)
+
+
+def _strip_java_comments(text: str) -> str:
+    return _JAVA_COMMENT_OR_STRING_RE.sub(' ', text or '')
+
+
+def select_referenced_supporting_seed_files(
+    *,
+    seed_src_root: Path | None,
+    unit_source_paths: list[Path | str],
+    excluded_rel_paths: set[str] | None = None,
+) -> list[tuple[str, Path]]:
+    """Return ``(rel_posix, abs_path)`` for non-target seed `.java` files transitively referenced by variants.
+
+    Preserves full CodeQL source extraction (and interprocedural taint flow) when a
+    multi-file seed puts its sink, validator, or wrapper helper in a sibling `.java`
+    file (e.g. ``org/testng/reporters/Files.java``), while strictly excluding original
+    target files and unreferenced entry classes.
+    """
+    if seed_src_root is None:
+        return []
+    root = Path(seed_src_root).resolve()
+    if not root.is_dir():
+        return []
+
+    excluded = {p.replace('\\', '/').lstrip('/') for p in (excluded_rel_paths or set()) if p}
+
+    # Index candidate non-target supporting seed files
+    candidates: dict[str, dict[str, Any]] = {}
+    for jf in _list_java_files(root):
+        rel = jf.relative_to(root).as_posix()
+        if rel in excluded:
+            continue
+        text = jf.read_text(encoding='utf-8', errors='replace')
+        pkg_m = _HELPER_PKG_RE.search(text)
+        pkg = pkg_m.group(1) if pkg_m else ''
+        stem = jf.stem
+        fqn = f'{pkg}.{stem}' if pkg else stem
+        candidates[rel] = {
+            'rel': rel,
+            'path': jf,
+            'pkg': pkg,
+            'stem': stem,
+            'fqn': fqn,
+            'text': text,
+        }
+
+    if not candidates:
+        return []
+
+    selected: dict[str, Path] = {}
+    queue: list[str] = []
+    for sp in unit_source_paths:
+        p = Path(sp)
+        if p.is_file():
+            queue.append(p.read_text(encoding='utf-8', errors='replace'))
+
+    while queue:
+        raw_text = queue.pop(0)
+        code = _strip_java_comments(raw_text)
+        pkg_m = _HELPER_PKG_RE.search(code)
+        src_pkg = pkg_m.group(1) if pkg_m else ''
+
+        exact_imports: set[str] = set()
+        wildcard_pkgs: set[str] = set()
+        for is_static, imp_target in _HELPER_IMPORT_RE.findall(code):
+            if imp_target.endswith('.*'):
+                base = imp_target[:-2]
+                if is_static:
+                    exact_imports.add(base)
+                else:
+                    wildcard_pkgs.add(base)
+            else:
+                exact_imports.add(imp_target)
+                if is_static and '.' in imp_target:
+                    exact_imports.add(imp_target.rsplit('.', 1)[0])
+
+        for rel, info in candidates.items():
+            if rel in selected:
+                continue
+            fqn = info['fqn']
+            pkg = info['pkg']
+            stem = info['stem']
+            stem_re = re.compile(rf'\b{re.escape(stem)}\b')
+            fqn_re = re.compile(rf'\b{re.escape(fqn)}\b')
+
+            referenced = False
+            if fqn in exact_imports or fqn_re.search(code):
+                referenced = True
+            elif pkg and pkg in wildcard_pkgs and stem_re.search(code):
+                referenced = True
+            elif pkg == src_pkg and stem_re.search(code):
+                referenced = True
+
+            if referenced:
+                selected[rel] = info['path']
+                queue.append(info['text'])
+
+    return sorted(selected.items(), key=lambda item: item[0])
+
+
+def _read_seed_compile_cp_entries(variants_dir: Path, base_side: str) -> list[str]:
+    """Extract the already-proven seed `-cp` entries from `javac_<side>.args` (or `classpath_<side>.txt`)."""
+    argfile = variants_dir / f'javac_{base_side}.args'
+    cp_raw = ''
+    if argfile.is_file():
+        lines = [line.strip() for line in argfile.read_text(encoding='utf-8', errors='replace').splitlines()]
+        for idx, line in enumerate(lines):
+            if line in ('-cp', '-classpath') and idx + 1 < len(lines):
+                cp_raw = lines[idx + 1]
+                break
+    if not cp_raw:
+        cp_file = variants_dir / f'classpath_{base_side}.txt'
+        if cp_file.is_file():
+            cp_raw = cp_file.read_text(encoding='utf-8', errors='replace').strip()
+    if len(cp_raw) >= 2 and cp_raw[0] == cp_raw[-1] and cp_raw[0] in ('"', "'"):
+        cp_raw = cp_raw[1:-1]
+    return [entry.strip() for entry in cp_raw.split(os.pathsep) if entry.strip()]
+
+
 class PackedVariantDBBuilder:
     """Packs approved single-side variants into <=2 shared CodeQL DBs with classpath-conflict isolation."""
 
@@ -842,7 +971,10 @@ class PackedVariantDBBuilder:
         output_dir: Path | str,
         codeql: Any,
         seed_env: dict[str, Any],
-        deadline: float,
+        deadline: float | None,
+        seed_buggy_src: Path | str | None = None,
+        seed_fixed_src: Path | str | None = None,
+        target_seed_files: dict[str, set[str]] | None = None,
     ):
         self.output_dir = Path(output_dir).resolve()
         self.variants_dir = self.output_dir / 'variants'
@@ -850,6 +982,14 @@ class PackedVariantDBBuilder:
         self.codeql = codeql
         self.seed_env = seed_env
         self.deadline = deadline
+        self.seed_src_by_side: dict[str, Path | None] = {
+            'buggy': Path(seed_buggy_src).resolve() if seed_buggy_src else None,
+            'fixed': Path(seed_fixed_src).resolve() if seed_fixed_src else None,
+        }
+        self.target_seed_files: dict[str, set[str]] = {
+            side: {p.replace('\\', '/').lstrip('/') for p in paths if p}
+            for side, paths in (target_seed_files or {}).items()
+        }
 
     def _try_compile_group(
         self,
@@ -861,28 +1001,124 @@ class PackedVariantDBBuilder:
         src_root = self.variants_dir / f'{group_id}_src'
         cls_dir = self.variants_dir / f'{group_id}_classes'
         argfile = self.variants_dir / f'javac_{group_id}.args'
-        if src_root.exists():
-            shutil.rmtree(src_root)
-        src_root.mkdir(parents=True, exist_ok=True)
-        for u in units:
-            dst = src_root / u['rel_path']
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(u['source_file'], dst)
+
+        def _stage_and_compile(include_supporting: bool) -> tuple[bool, dict[str, Any], list[str]]:
+            if src_root.exists():
+                shutil.rmtree(src_root)
+            src_root.mkdir(parents=True, exist_ok=True)
+            variant_rels: set[str] = set()
+            for u in units:
+                rel = u['rel_path'].replace('\\', '/').lstrip('/')
+                variant_rels.add(rel)
+                dst = src_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(u['source_file'], dst)
+
+            supporting_rels: list[str] = []
+            if include_supporting:
+                # Never copy original target files from either side; include only
+                # transitively referenced non-target seed helper sources.
+                excluded = (
+                    set(self.target_seed_files.get(base_side, set()))
+                    | set(self.target_seed_files.get('buggy', set()))
+                    | variant_rels
+                )
+                supporting = select_referenced_supporting_seed_files(
+                    seed_src_root=self.seed_src_by_side.get(base_side),
+                    unit_source_paths=[u['source_file'] for u in units],
+                    excluded_rel_paths=excluded,
+                )
+                for rel, abs_path in supporting:
+                    dst = src_root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(abs_path, dst)
+                    supporting_rels.append(rel)
+
+            javac_path = self.seed_env['sides'][base_side]['javac_path']
+            seed_cls = self.variants_dir / f'seed_{base_side}_classes'
+            base_entries = [str(seed_cls)] if seed_cls.is_dir() else []
+            current_cp = _dedupe_cp_entries([{'cp_entries': base_entries}, *units])
+            comp = _compile_side(
+                side=base_side,
+                src_root=src_root,
+                classes_dir=cls_dir,
+                argfile=argfile,
+                classpath=current_cp,
+                javac_path=javac_path,
+                timeout=remaining(self.deadline, 60),
+            )
+            if not comp['ok'] and supporting_rels:
+                # Step 1: inherit the already-proven seed compile classpath (handles jars
+                # directly or transitively required by supporting seed helpers, e.g. xnio/jboss-logging).
+                seed_cp_entries = _read_seed_compile_cp_entries(self.variants_dir, base_side)
+                if seed_cp_entries:
+                    merged_seed_cp = _dedupe_cp_entries([
+                        {'cp_entries': base_entries},
+                        *units,
+                        {'cp_entries': seed_cp_entries},
+                    ])
+                    if merged_seed_cp != current_cp:
+                        current_cp = merged_seed_cp
+                        comp = _compile_side(
+                            side=base_side,
+                            src_root=src_root,
+                            classes_dir=cls_dir,
+                            argfile=argfile,
+                            classpath=current_cp,
+                            javac_path=javac_path,
+                            timeout=remaining(self.deadline, 60),
+                        )
+
+                # Step 2: if still failing, resolve explicit imports + transitive bytecode deps
+                # reported in javac stderr (mirrors SingleVariantVerifier's 3-round loop).
+                if not comp['ok'] and 'jar_index' in self.seed_env:
+                    extra_types: set[str] = set()
+                    extra_pkgs: set[str] = set()
+                    for round_idx in range(3):
+                        if comp['ok']:
+                            break
+                        if comp.get('stderr'):
+                            miss_pkgs, miss_fqns, _ = parse_javac_missing_refs(comp['stderr'])
+                            new_types = set(miss_fqns) - extra_types
+                            new_pkgs = set(miss_pkgs) - extra_pkgs
+                            if round_idx > 0 and not new_types and not new_pkgs:
+                                break
+                            extra_types.update(new_types)
+                            extra_pkgs.update(new_pkgs)
+                        elif round_idx > 0:
+                            break
+                        extra_cp, _ = resolve_classpath_for_sources(
+                            env=self.seed_env,
+                            side=base_side,
+                            src_root=src_root,
+                            extra_types=sorted(extra_types) if extra_types else None,
+                            extra_packages=sorted(extra_pkgs) if extra_pkgs else None,
+                        )
+                        combined_cp = _dedupe_cp_entries([
+                            {'cp_entries': [p for p in current_cp.split(os.pathsep) if p]},
+                            {'cp_entries': [p for p in extra_cp.split(os.pathsep) if p]},
+                        ])
+                        if combined_cp == current_cp:
+                            break
+                        current_cp = combined_cp
+                        comp = _compile_side(
+                            side=base_side,
+                            src_root=src_root,
+                            classes_dir=cls_dir,
+                            argfile=argfile,
+                            classpath=current_cp,
+                            javac_path=javac_path,
+                            timeout=remaining(self.deadline, 60),
+                        )
+            return comp['ok'], comp, supporting_rels
 
         javac_path = self.seed_env['sides'][base_side]['javac_path']
-        seed_cls = self.variants_dir / f'seed_{base_side}_classes'
-        base_entries = [str(seed_cls)] if seed_cls.is_dir() else []
-        merged_cp = _dedupe_cp_entries([{'cp_entries': base_entries}, *units])
-        comp = _compile_side(
-            side=base_side,
-            src_root=src_root,
-            classes_dir=cls_dir,
-            argfile=argfile,
-            classpath=merged_cp,
-            javac_path=javac_path,
-            timeout=remaining(self.deadline, 60),
-        )
-        return comp['ok'], src_root, cls_dir, argfile, javac_path, comp
+        ok, comp, supporting_rels = _stage_and_compile(include_supporting=True)
+        if not ok and supporting_rels:
+            # Safe fallback: if a supporting seed helper cannot compile cleanly alongside
+            # the variant group, fall back to variant-only sources rather than failing the DB.
+            ok, comp, _ = _stage_and_compile(include_supporting=False)
+        return ok, src_root, cls_dir, argfile, javac_path, comp
 
     def _partition_conflict_free_groups(
         self,
@@ -1119,4 +1355,5 @@ __all__ = [
     'SingleVariantVerifier',
     'render_batch_variant_system_prompt',
     'render_batch_variant_user_prompt',
+    'select_referenced_supporting_seed_files',
 ]

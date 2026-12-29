@@ -2,6 +2,7 @@
 import csv
 import json
 from pathlib import Path
+import re
 import subprocess
 import os
 import signal
@@ -14,6 +15,26 @@ from autoql.thread_limits import (
     with_codeql_jvm_args,
 )
 from autoql.timing import timed
+
+
+class QueryMetadataAnalysisError(RuntimeError):
+    """Raised when `codeql database analyze` fails due to query metadata/result-pattern errors."""
+
+
+_QUERY_METADATA_ANALYSIS_ERROR_RE = re.compile(
+    r'INVALID_RESULT_PATTERNS'
+    r'|Could not process query metadata'
+    r'|Expected result pattern\(s\) are not present'
+    r'|A (?:path-)?problem query must (?:define|have)\b'
+    r'|The (?:select clause|result pattern) of a (?:path-)?problem query\b'
+    r'|Invalid query metadata\b',
+    re.IGNORECASE,
+)
+
+
+def is_query_metadata_analysis_error(stderr: str) -> bool:
+    """Return True if CodeQL analyze failed because of the query's own metadata/select shape."""
+    return bool(stderr and _QUERY_METADATA_ANALYSIS_ERROR_RE.search(stderr))
 
 
 STRUCTURE_QUERY = '''import java
@@ -87,7 +108,12 @@ class CodeQL:
             break
         write_json(self.output / 'codeql_logs' / (label + '.json'), value)
         if strict and value['returncode']:
-            raise RuntimeError('CodeQL infrastructure/extraction failure: ' + value['stderr'][-5000:])
+            stderr_tail = value['stderr'][-5000:]
+            if is_query_metadata_analysis_error(stderr_tail):
+                raise QueryMetadataAnalysisError(
+                    'CodeQL query metadata/result-pattern error: ' + stderr_tail
+                )
+            raise RuntimeError('CodeQL infrastructure/extraction failure: ' + stderr_tail)
         return value
 
     def compile(self, query, attempt):

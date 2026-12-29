@@ -7,7 +7,7 @@ Turning the observation from Section~\ref{sec:motivation} into a systematic meth
 \label{sec:formal-model}
 
 \paragraph{Problem Scope.}
-We target \emph{API-anchored data-flow vulnerabilities} in Java, where untrusted or sensitive values reach security-critical operations without proper validation or sanitization (e.g., path traversal, SQL/command/LDAP/expression/template injection, SSRF, XSS, unsafe deserialization, and log injection). Non-data-flow checks---such as naming-convention regexes, repository-specific authorization policies, or external configuration checks---are outside our scope.
+We target \emph{API-anchored data-flow vulnerabilities} in Java, where untrusted or sensitive values reach security-critical operations without proper validation (e.g., path traversal, SQL/command/LDAP/expression/template injection, SSRF, XSS, unsafe deserialization, log injection, and cryptographic or token-validation misuse). Non-data-flow checks (e.g., naming regexes, project-specific authorization policies, or external configs) are outside our scope.
 
 \paragraph{Four-Tuple Rule Model.}
 Following standard static taint analysis, we decompose a data-flow detection rule into four semantic components, $Q = \langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$:
@@ -25,19 +25,19 @@ Given a CVE's pre- and post-patch repository snapshots $(P_{\text{vuln}}, P_{\te
   Q(P_{\text{vuln}})|_{L_{\text{cve}}} \neq \emptyset \;\land\; Q(P_{\text{fix}})|_{L_{\text{cve}}} = \emptyset.
   \label{eq:commit-check}
 \end{equation}
-We scope this check to $L_{\text{cve}}$ rather than requiring $Q(P_{\text{fix}}) = \emptyset$ across the entire repository, because alerts outside the patched region may uncover other unpatched vulnerability variants in the codebase. However, checking only Equation~\eqref{eq:commit-check} leaves all four components $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ under-constrained.
+We scope this check to $L_{\text{cve}}$ because alerts outside the patched region may uncover other unpatched vulnerability variants in the codebase. However, checking only Equation~\eqref{eq:commit-check} leaves all four components $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ under-constrained.
 
 To test each component systematically, we derive a finite, neutrally named variant suite $\mathcal{V}$ from the CVE. Unlike a full repository, each variant $v \in \mathcal{V}$ is a self-contained, single-scenario test case that perturbs one component of $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ and carries an expected label:
 \begin{itemize}
   \item \textbf{Positive variants (vulnerable, expected $Q(v) \neq \emptyset$):} alter one component while preserving an unguarded vulnerable flow or breaking patch enforcement, testing recall on equivalent flaws and incomplete fixes.
   \item \textbf{Negative variants (safe, expected $Q(v) = \emptyset$):} alter one component to yield genuinely safe code, testing precision on trusted inputs, safe API usages, and proper validation or sanitization.
 \end{itemize}
-Our goal is to synthesize a generalized rule $Q^*$ that satisfies Equation~\eqref{eq:commit-check} on the originating CVE commits while maximizing its pass rate across $\mathcal{V}$. Because each variant isolates one component using neutral identifiers, failures on $\mathcal{V}$ penalize project-specific shortcuts and pinpoint which component needs repair during refinement (Section~\ref{sec:approach}).
+Our goal is to synthesize a generalized rule $Q^*$ that satisfies Equation~\eqref{eq:commit-check} on the originating CVE commits while keeping non-target repository alerts bounded and maximizing its pass rate across $\mathcal{V}$. Because each variant isolates one component using neutral identifiers, failures on $\mathcal{V}$ penalize project-specific shortcuts and pinpoint which component needs repair during refinement (Section~\ref{sec:approach}).
 
 \subsection{Mining Generalizable Patterns from Official Rule Test Suites}
 \label{sec:mining-patterns}
 
-Effective variant-guided validation requires realistic, targeted variants rather than arbitrary code edits. Security engineers who maintain production static analyzers already encode rule-generalization criteria in their official test suites. To ground our variant suite $\mathcal{V}$ in this practice, we manually inspect 936 test methods across 72 official Java security queries (116 Java test files, 13,287 non-empty lines of code) in \texttt{codeql/java-queries} (v1.8.2), summarized in Table~\ref{tab:empirical-scope}.
+Effective variant-guided validation requires realistic, targeted variants grounded in how analyzer engineers test rule generalization in practice. We audit all 118 official Java security queries in \texttt{codeql/java-queries} (v1.8.2), identify 86 data-flow security rules, and inspect all 72 queries with standard Java test suites under \texttt{query-tests/security} (116 test files, 936 test methods, 13,287 non-empty LOC; Table~\ref{tab:empirical-scope}). We examine their Java test sources and expected alert specifications, categorizing how each test method perturbs a base scenario along $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ to distill recurring generalization checks.
 
 \begin{table}[t]
   \centering
@@ -61,19 +61,19 @@ Effective variant-guided validation requires realistic, targeted variants rather
 \end{table}
 
 \paragraph{How Official Suites Test Rule Generalization.}
-Examining these 936 test methods shows that official suites test rule generalization along the exact four components of our rule model---Source ($\mathcal{S}$), Sink ($\mathcal{K}$), Propagation ($\mathcal{P}$), and Barrier ($\mathcal{B}$). Rather than rewriting the entire program at once, test authors keep the surrounding code fixed and change one aspect at a time, pairing vulnerable cases (to test recall) with safe cases (to test precision).
+Examining these 936 test methods shows that official suites test rule generalization along the exact four components of our rule model---Source ($\mathcal{S}$), Sink ($\mathcal{K}$), Propagation ($\mathcal{P}$), and Barrier ($\mathcal{B}$). Test authors routinely hold the surrounding code fixed and perturb one aspect at a time, pairing vulnerable cases (to test recall) with safe cases (to test precision).
 
-From these recurring practices, we distill 13 variant strategies aligned directly with $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ (Table~\ref{tab:variant-strategies}). Each strategy alters one component and carries one clear expected outcome---positive (vulnerable, expected $Q(v) \neq \emptyset$) or negative (safe, expected $Q(v) = \emptyset$). Because every strategy maps one-to-one to a rule component, any failed variant directly exposes a semantic defect in the corresponding part of an initial rule $Q_0$ and shows where refinement is needed. Across the four components, the strategies balance recall and precision as follows:
+From these recurring practices, we distill 13 single-component variant strategies aligned with $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$ (Table~\ref{tab:variant-strategies}), each carrying a positive or negative label. Because every strategy isolates one component, any failed variant exposes a semantic defect in the corresponding part of $Q_0$ and guides targeted repair. Across the four components, the strategies balance recall and precision as follows:
 \begin{itemize}
-  \item \textbf{Source ($\mathcal{S}$: \texttt{S1}--\texttt{S2}).} To bound a rule's input entry points from both sides, \texttt{S1} checks whether $\mathcal{S}$ recognizes equivalent untrusted inputs beyond the CVE's single API, while the negative strategy \texttt{S2} ensures the rule stays silent when the same sink receives constant or trusted data.
-  \item \textbf{Sink ($\mathcal{K}$: \texttt{K1}--\texttt{K4}).} To test sink coverage from narrow to broad, \texttt{K1}--\texttt{K3} expand step by step from alternative overloads of the same API (\texttt{K1}), to subtype implementations (\texttt{K2}), and finally to equivalent APIs in other libraries (\texttt{K3}). Pairing them with the negative strategy \texttt{K4} prevents the rule from flagging safe parameters or safe modes of the same API family.
-  \item \textbf{Propagation ($\mathcal{P}$: \texttt{P1}--\texttt{P4}).} These strategies separate real data-flow tracking from fragile pattern matching: \texttt{P1} and \texttt{P2} test whether taint survives method/object boundaries and common library containers, \texttt{P3} tests resilience to routine code restructuring, and \texttt{P4} ensures the rule checks execution order so that validation placed \emph{after} the sink is not treated as safe.
-  \item \textbf{Barrier ($\mathcal{B}$: \texttt{B1}--\texttt{B3}).} To test barrier precision from both sides, positive strategies \texttt{B1} and \texttt{B2} construct ``look-alike'' fixes---either an incomplete sanitizer or broken guard logic---so the rule cannot trust weak checks. Conversely, the negative strategy \texttt{B3} provides an alternative valid defense (such as moving validation into a helper method, as in Section~\ref{sec:motivation}) so the rule does not overfit to the original patch's exact syntax or method boundary.
+  \item \textbf{Source ($\mathcal{S}$: \texttt{S1}--\texttt{S2}):} To bound a rule's input entry points from both sides, \texttt{S1} checks whether $\mathcal{S}$ recognizes equivalent untrusted inputs beyond the CVE's single API, while the negative strategy \texttt{S2} ensures the rule stays silent when the same sink receives constant or trusted data.
+  \item \textbf{Sink ($\mathcal{K}$: \texttt{K1}--\texttt{K4}):} To test sink coverage from narrow to broad, \texttt{K1}--\texttt{K3} expand step by step from alternative overloads of the same API (\texttt{K1}), to subtype implementations (\texttt{K2}), and finally to equivalent APIs in other libraries (\texttt{K3}). Pairing them with the negative strategy \texttt{K4} prevents the rule from flagging safe parameters or safe modes of the same API family.
+  \item \textbf{Propagation ($\mathcal{P}$: \texttt{P1}--\texttt{P4}):} These strategies separate real data-flow tracking from fragile pattern matching: \texttt{P1} and \texttt{P2} test whether taint survives method/object boundaries and common library containers, \texttt{P3} tests resilience to routine code restructuring, and \texttt{P4} ensures the rule checks execution order so that validation placed \emph{after} the sink is not treated as safe.
+  \item \textbf{Barrier ($\mathcal{B}$: \texttt{B1}--\texttt{B3}):} To test barrier precision from both sides, positive strategies \texttt{B1} and \texttt{B2} construct ``look-alike'' fixes---either an incomplete sanitizer or broken guard logic---so the rule cannot trust weak checks. Conversely, the negative strategy \texttt{B3} provides an alternative valid defense (such as moving validation into a helper method, as in Section~\ref{sec:motivation}) so the rule does not overfit to the original patch's exact syntax or method boundary.
 \end{itemize}
 
 \begin{table}[t]
   \centering
-  \caption{The 13 mined variant strategies aligned with $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$. \textbf{Base} shows whether the variant starts from the vulnerable (\texttt{vul}) or patched (\texttt{fix}) code (\texttt{B3} uses \texttt{vul} when the patch deletes the vulnerable method). \textbf{Exp.} denotes the expected outcome: \texttt{Pos} (vulnerable, $Q(v) \neq \emptyset$) or \texttt{Neg} (safe, $Q(v) = \emptyset$). \textbf{Example CWEs} lists representative official CodeQL test suites where each pattern appears.}
+  \caption{The 13 mined variant strategies aligned with $\langle \mathcal{S}, \mathcal{K}, \mathcal{P}, \mathcal{B} \rangle$. \textbf{Base} shows whether the variant starts from the vulnerable (\texttt{vul}) or patched (\texttt{fix}) code (\texttt{B3} starts from \texttt{vul} when the patch lacks an explicit guard, such as method deletion). \textbf{Exp.} denotes the expected outcome: \texttt{Pos} (vulnerable, $Q(v) \neq \emptyset$) or \texttt{Neg} (safe, $Q(v) = \emptyset$). \textbf{Example CWEs} lists representative official CodeQL test suites where each pattern appears.}
   \label{tab:variant-strategies}
   \footnotesize
   \setlength{\tabcolsep}{3.5pt}
@@ -97,9 +97,9 @@ From these recurring practices, we distill 13 variant strategies aligned directl
     \midrule
     \texttt{B1} & $\mathcal{B}$ & \texttt{fix} & Pos & \textbf{Incomplete sanitization.} Keep a similar-looking check or sanitizer, but leave a common flaw (e.g., missing path separator, single decode, or \texttt{replaceFirst}). & \texttt{023, 089, 113, 117, 552} \\
     \texttt{B2} & $\mathcal{B}$ & \texttt{fix} & Pos & \textbf{Broken guard logic.} Keep the check expression, but break how it stops bad inputs (e.g., drop \texttt{return}/\texttt{throw}, swap \texttt{if}/\texttt{else}, or check the wrong variable). & \texttt{023, 117, 295, 940} \\
-    \texttt{B3} & $\mathcal{B}$ & \texttt{fix/vul} & Neg & \textbf{Alternative valid defense.} Replace the fix with another proper check or sanitizer, or move the check into a helper method. & \texttt{022, 089, 501, 601} \\
+    \texttt{B3} & $\mathcal{B}$ & \texttt{fix/vul} & Neg & \textbf{Alternative valid defense.} Apply an alternative valid check or sanitizer, or move validation into a helper method. & \texttt{022, 089, 501, 601} \\
     \bottomrule
   \end{tabular*}
 \end{table}
 
-Together, these 13 strategies provide an empirically grounded checklist covering all four components of a data-flow rule. Next, we describe how \systemname{} operationalizes this catalog into an automated rule synthesis and refinement framework (Section~\ref{sec:approach}).
+Together, these 13 strategies provide an empirically grounded checklist covering all four components of a data-flow rule. Next, we describe how \systemname{} operationalizes this strategy catalog into an automated rule synthesis and refinement framework (Section~\ref{sec:approach}).

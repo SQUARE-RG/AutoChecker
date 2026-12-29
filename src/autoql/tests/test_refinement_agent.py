@@ -467,6 +467,90 @@ class RefinementAgentLoopTests(unittest.TestCase):
             self.assertIn('Hit-q0_safe', (root / 'final.ql').read_text(encoding='utf-8'))
             self.assertTrue((state.get('evaluation') or {}).get('verified'))
 
+    def test_stage3_analyze_metadata_error_routes_to_compile_repair(self):
+        from autoql.query_agent.codeql import QueryMetadataAnalysisError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = SimpleNamespace(
+                output_dir=tmp, buggy_commit='a' * 40, fix_commit='b' * 40,
+                cve_id='CVE-TEST-S3-META', buggy_db_path='old', fixed_db_path='new',
+            )
+
+            class MetadataErrorCompiler(StubCompiler):
+                def __init__(self, r):
+                    super().__init__(r)
+                    self.analyze_calls = 0
+                def analyze(self, *args):
+                    self.analyze_calls += 1
+                    if self.analyze_calls == 1:
+                        raise QueryMetadataAnalysisError(
+                            'CodeQL query metadata/result-pattern error: [INVALID_RESULT_PATTERNS]'
+                        )
+                    return {'runs': []}, {'returncode': 0}
+
+            class PassingGate:
+                def evaluate_candidate(self, **kwargs):
+                    return {
+                        'status': STATUS_ANCHOR_ALIGNED,
+                        'anchor_aligned': True,
+                        'seed_alignment': {'status': STATUS_ANCHOR_ALIGNED, 'anchor_aligned': True},
+                        'seed_lock': {'locked': True, 'seed_version': 'v1'},
+                        'variant_suite_lock': {'locked': True, 'seed_version': 'v1'},
+                        'variant_generation': {'entered': True, 'status': 'completed'},
+                        'four_dim_evaluation': {'status': 'evaluated', 'dimensions': {}},
+                        'passed_variants': 4,
+                        'total_applicable_variants': 4,
+                        'passed_tn_variants': 1,
+                        'total_tn_variants': 1,
+                        'all_variants_passed': True,
+                        'request_semantic_repair': False,
+                        'repair_feedback': '',
+                    }
+
+            seed_state = {
+                'candidate_count': 1,
+                'q0_candidate': 1,
+                'query_code': _ql(tag='q0'),
+                'query_path': str(root / 'ql' / 'candidate-1.ql'),
+                'last_compilable_query': _ql(tag='q0'),
+                'evaluation': {'verified': True, 'buggy': {'num_results': 1}, 'fixed': {'num_results': 0}},
+                'baseline_orig_non_target_alerts': 0,
+                'best_query': {
+                    'candidate': 1,
+                    'query_code': _ql(tag='q0'),
+                    'query_path': str(root / 'ql' / 'candidate-1.ql'),
+                    'anchor_aligned': True,
+                    'passed_variants': 2,
+                    'total_applicable_variants': 4,
+                    'passed_tn_variants': 1,
+                    'total_tn_variants': 1,
+                    'orig_non_target_alerts': 0,
+                },
+                'seed_lock': {'locked': True, 'seed_version': 'v1'},
+                'variant_suite_lock': {'locked': True},
+                'generation_phase': 'semantic_repair',
+                'feedback': 'GENERALIZATION VARIANT EVALUATION (2/4 passed).',
+                'history': ['Candidate 1: Q0'],
+                'route': 'prep',
+            }
+            llm = RecordingLLM([_msg_ql(tag='bad_meta'), _msg_ql(tag='fixed_meta')])
+            state = run_refinement(
+                task,
+                {'vulnerability_summary': 'Test vuln', 'evidence': []},
+                llm,
+                RetrievalContext(root, Limits()),
+                MetadataErrorCompiler(root),
+                SimpleNamespace(evaluate=lambda *a: {'verified': True}, granularity='function'),
+                Limits(),
+                PassingGate(),
+                seed_state,
+            )
+            self.assertEqual(state['final_status'], 'query_verified')
+            self.assertEqual(state['stop_reason'], 'all_variants_passed')
+            self.assertEqual(state['gen_compile_repairs'], 1)
+            self.assertIn('INVALID_RESULT_PATTERNS', llm.seen[1][1].content)
+
 
 if __name__ == '__main__':
     unittest.main()

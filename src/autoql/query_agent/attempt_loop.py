@@ -477,18 +477,60 @@ def run_extract_turn(
     return updates
 
 
+_FATAL_COMPILE_METADATA_WARNING_RE = re.compile(
+    r'WARNING:\s*(?:'
+    r'A (?:path-)?problem query must [^\n]+'
+    r'|The (?:select clause|result pattern) of a (?:path-)?problem query[^\n]+'
+    r'|Query metadata[^\n]*(?:invalid|missing|unsupported)[^\n]*'
+    r')',
+    re.IGNORECASE,
+)
+
+
+def find_fatal_compile_metadata_warning(stderr: str, stdout: str = '') -> str | None:
+    """Return fatal query metadata/result-pattern warnings emitted during `codeql query compile`."""
+    combined = '\n'.join(text for text in (stderr, stdout) if text)
+    matches = _FATAL_COMPILE_METADATA_WARNING_RE.findall(combined)
+    if not matches:
+        return None
+    return '\n'.join(dict.fromkeys(m.strip() for m in matches if m.strip()))
+
+
+def format_query_metadata_error_feedback(diagnostic: str) -> str:
+    """Build actionable compile-repair feedback for `@kind` / `select` / `PathGraph` mismatches."""
+    return (
+        diagnostic.strip()
+        + '\n\n[Query Metadata / Result-Pattern Error] `codeql database analyze` cannot interpret '
+        'this query because its `@kind` metadata does not match its query clauses / `select` columns:\n'
+        '- If using `@kind problem`: remove any `import ...::PathGraph` and any extra `query predicate`, '
+        'and keep precisely ONE `select <element>, "<message>"` clause (2+ columns).\n'
+        '- If using `@kind path-problem`: import `<FlowModule>::PathGraph`, bind '
+        '`<FlowModule>::PathNode source, <FlowModule>::PathNode sink` via '
+        '`<FlowModule>::flowPath(source, sink)`, and write '
+        '`select sink.getNode(), source, sink, "<message>"` (4+ columns).'
+    )
+
+
 def compile_candidate_query(
     codeql: Any,
     query_path: str,
     candidate: int,
 ) -> tuple[bool, str]:
-    """Compile candidate query; raises RuntimeError on OS EAGAIN resource exhaustion."""
+    """Compile candidate query; rejects fatal metadata warnings and raises on OS EAGAIN."""
     result = codeql.compile(query_path, candidate)
+    stderr = result.get('stderr', '') or ''
+    stdout = result.get('stdout', '') or ''
     if result['returncode'] == 0:
+        fatal_warning = find_fatal_compile_metadata_warning(stderr, stdout)
+        if fatal_warning:
+            combined = '\n\n'.join(
+                text.strip() for text in (stderr, stdout) if text.strip()
+            ) or fatal_warning
+            return False, format_query_metadata_error_feedback(combined)
         return True, ''
     feedback = '\n\n'.join(
         text.strip()
-        for text in (result.get('stderr', ''), result.get('stdout', ''))
+        for text in (stderr, stdout)
         if text.strip()
     ) or 'CodeQL compilation failed without diagnostic output.'
     if is_transient_resource_error(feedback):

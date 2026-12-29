@@ -496,11 +496,19 @@ def build_full_generalization_gate(
             else:
                 approved_units.append(u)
 
+        fixed_matched = (fixed_map.get('matched_targets') or []) if isinstance(fixed_map, dict) else []
+        target_seed_files = {
+            'buggy': {t['seed_file'] for t in buggy_matched if t.get('seed_file')},
+            'fixed': {t['seed_file'] for t in fixed_matched if t.get('seed_file')},
+        }
         packer = PackedVariantDBBuilder(
             output_dir=out,
             codeql=codeql,
             seed_env=seed_env,
             deadline=deadline,
+            seed_buggy_src=locked_buggy_src,
+            seed_fixed_src=locked_fixed_src,
+            target_seed_files=target_seed_files,
         )
         packed_lock = packer.build(
             approved_units=approved_units,

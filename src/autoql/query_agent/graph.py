@@ -16,6 +16,7 @@ from .attempt_loop import (
     compile_candidate_query,
     compute_attempt_pacing,
     finish_with_best_or_exhausted,
+    format_query_metadata_error_feedback,
     make_best_snapshot as _make_best_snapshot,
     orig_non_target_alert_count as _orig_non_target_alert_count,
     persist_query_state,
@@ -24,6 +25,7 @@ from .attempt_loop import (
     run_model_turn,
     run_tool_turn,
 )
+from .codeql import QueryMetadataAnalysisError
 from .codeql_lib_index import CodeQLLibContext
 from .lsp_client import CodeQLLspClient
 from .nodes import extract_needs_evidence, extract_query, validate_query_text
@@ -187,9 +189,24 @@ def run_q0_synthesis(
 
     def verify(state):
         candidate = state['candidate_count']
-        old, old_run, new, new_run, timed_out_side, timeout_exc = analyze_original_databases(
-            task, codeql, state['query_path'], candidate
-        )
+        try:
+            old, old_run, new, new_run, timed_out_side, timeout_exc = analyze_original_databases(
+                task, codeql, state['query_path'], candidate
+            )
+        except QueryMetadataAnalysisError as exc:
+            cur_compile = int(state.get('compile_repairs', 0))
+            if cur_compile >= limits.max_compile_repairs:
+                return finish_with_best_or_exhausted(
+                    state, stop_reason_if_best='compile_budget_exhausted_fallback'
+                )
+            return {
+                'generation_phase': 'compile_repair',
+                'feedback': format_query_metadata_error_feedback(str(exc)),
+                'history': state['history'] + [
+                    f'Candidate {candidate}: query metadata/result-pattern error during analysis'
+                ],
+                'route': 'prep',
+            }
         if timeout_exc is not None:
             raw_deadline = getattr(llm, 'deadline', None)
             wall_left = float('inf') if raw_deadline is None else (raw_deadline - time.time())

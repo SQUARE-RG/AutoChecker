@@ -59,15 +59,30 @@ def _load_build_report(cve_dir: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _is_valid_jar(path: Path) -> bool:
+    """Return True if `path` is a readable zip/jar archive (rejects corrupt/dummy fixtures)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            zf.namelist()
+        return True
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, ValueError):
+        return False
+
+
 def _discover_worktree_bytecode(worktree: Path | None) -> tuple[list[Path], list[Path]]:
-    """Find compiled class directories and jars strictly inside one side's worktree."""
+    """Find compiled class directories and valid non-test jars strictly inside one side's worktree."""
     if worktree is None or not worktree.is_dir():
         return [], []
     class_roots: set[Path] = set()
     jars: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(worktree):
         cur = Path(dirpath)
-        dirnames[:] = [d for d in dirnames if d not in ('.git', 'test-classes', 'node_modules')]
+        skip_names = {'.git', 'test-classes', 'test-resources', 'node_modules', '__MACOSX'}
+        if cur.name == 'src':
+            skip_names.update({'test', 'it'})
+        elif cur.name == 'test':
+            skip_names.add('resources')
+        dirnames[:] = [d for d in dirnames if d not in skip_names]
         if cur.name == 'classes' and cur.parent.name in ('target', 'build', 'output', 'WEB-INF'):
             added_sub = False
             for sub in (cur / 'main', cur / 'java' / 'main', cur / 'thrifty'):
@@ -79,8 +94,14 @@ def _discover_worktree_bytecode(worktree: Path | None) -> tuple[list[Path], list
             dirnames[:] = []
             continue
         for fname in filenames:
-            if fname.endswith('.jar') and not fname.endswith(('-sources.jar', '-javadoc.jar', '-tests.jar')):
-                jars.add(cur / fname)
+            if (
+                fname.endswith('.jar')
+                and not fname.startswith('.')
+                and not fname.endswith(('-sources.jar', '-javadoc.jar', '-tests.jar'))
+            ):
+                cand = cur / fname
+                if _is_valid_jar(cand):
+                    jars.add(cand)
     return sorted(class_roots), sorted(jars)
 
 
@@ -742,7 +763,8 @@ def _assemble_side_classpath(
     for jar in wt_jars:
         jars_by_parent.setdefault(jar.parent, []).append(jar)
     for parent, group in jars_by_parent.items():
-        if len(group) >= 10:
+        all_dir_jars = [p for p in parent.iterdir() if p.is_file() and p.name.lower().endswith('.jar')] if parent.is_dir() else []
+        if len(group) >= 10 and len(all_dir_jars) == len(group):
             add_cp(f'{parent}/*')
         else:
             for jar in group:

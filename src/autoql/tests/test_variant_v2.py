@@ -1630,6 +1630,218 @@ class OrchestratorAndCliV2WiringTests(unittest.TestCase):
             self.assertEqual(policy.tool_calls, 0)
             self.assertIn('25 model calls, 60 tool calls remain', out['messages'][-1].content)
 
+    def test_select_referenced_supporting_seed_files_copies_helpers_transitively_and_excludes_target(self):
+        from autoql.variant_gen.packed_builder import select_referenced_supporting_seed_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seed_src = root / 'seed_buggy_src'
+            var_src = root / 'var_src'
+            (seed_src / 'org' / 'demo').mkdir(parents=True)
+            (seed_src / 'org' / 'demo' / 'reporters').mkdir(parents=True)
+            (seed_src / 'org' / 'demo' / 'io').mkdir(parents=True)
+            (var_src / 'org' / 'demo').mkdir(parents=True)
+
+            # Target file (must be excluded)
+            (seed_src / 'org' / 'demo' / 'JarFileUtils.java').write_text(
+                'package org.demo; class JarFileUtils {}', encoding='utf-8'
+            )
+            # Unreferenced entry caller (must be excluded)
+            (seed_src / 'org' / 'demo' / 'EntryMain.java').write_text(
+                'package org.demo; public class EntryMain { JarFileUtils u; }', encoding='utf-8'
+            )
+            # Directly imported helper referencing a transitive helper
+            (seed_src / 'org' / 'demo' / 'reporters' / 'Files.java').write_text(
+                'package org.demo.reporters;\n'
+                'import org.demo.io.StreamCopier;\n'
+                'public class Files { public static void copyFile() { StreamCopier.copy(); } }\n',
+                encoding='utf-8',
+            )
+            # Transitive helper referenced by Files.java
+            (seed_src / 'org' / 'demo' / 'io' / 'StreamCopier.java').write_text(
+                'package org.demo.io;\n'
+                'public class StreamCopier { public static void copy() {} }\n',
+                encoding='utf-8',
+            )
+            # Same-package helper referenced without explicit import
+            (seed_src / 'org' / 'demo' / 'PathHelper.java').write_text(
+                'package org.demo;\n'
+                'class PathHelper { static String join(String a) { return a; } }\n',
+                encoding='utf-8',
+            )
+
+            var_file = var_src / 'org' / 'demo' / 'VarP1_Test.java'
+            var_file.write_text(
+                'package org.demo;\n'
+                'import org.demo.reporters.Files;\n'
+                'public class VarP1_Test {\n'
+                '  void run(String x) { String tag = "EntryMain"; PathHelper.join(x + tag); Files.copyFile(); }\n'
+                '}\n',
+                encoding='utf-8',
+            )
+
+            selected = select_referenced_supporting_seed_files(
+                seed_src_root=seed_src,
+                unit_source_paths=[var_file],
+                excluded_rel_paths={'org/demo/JarFileUtils.java'},
+            )
+            selected_rels = [rel for rel, _ in selected]
+            self.assertEqual(
+                selected_rels,
+                [
+                    'org/demo/PathHelper.java',
+                    'org/demo/io/StreamCopier.java',
+                    'org/demo/reporters/Files.java',
+                ],
+            )
+            self.assertNotIn('org/demo/JarFileUtils.java', selected_rels)
+            self.assertNotIn('org/demo/EntryMain.java', selected_rels)
+
+    def test_packed_builder_inherits_seed_cp_and_resolves_transitive_deps_for_supporting_files(self):
+        import os
+        from unittest.mock import patch
+        from autoql.variant_gen.packed_builder import (
+            PackedVariantDBBuilder,
+            _read_seed_compile_cp_entries,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            variants_dir = root / 'variants'
+            variants_dir.mkdir(parents=True)
+            seed_src = root / 'seed_buggy_src'
+            unit_src = root / 'from_buggy_src'
+            (seed_src / 'org' / 'demo').mkdir(parents=True)
+            (unit_src / 'org' / 'demo').mkdir(parents=True)
+
+            # Supporting helper referenced by the variant
+            (seed_src / 'org' / 'demo' / 'FileResourceManager.java').write_text(
+                'package org.demo;\npublic class FileResourceManager {}\n',
+                encoding='utf-8',
+            )
+            var_file = unit_src / 'org' / 'demo' / 'VarP1_Test.java'
+            var_file.write_text(
+                'package org.demo;\npublic class VarP1_Test { FileResourceManager m; }\n',
+                encoding='utf-8',
+            )
+
+            # Seed javac_buggy.args holds xnio jar (with quotes)
+            xnio_jar = '/fake/m2/xnio-api.jar'
+            jboss_jar = '/fake/m2/jboss-logging.jar'
+            (variants_dir / 'javac_buggy.args').write_text(
+                f'-encoding\nUTF-8\n-cp\n"{xnio_jar}"\n-d\n/tmp/cls\n',
+                encoding='utf-8',
+            )
+            self.assertEqual(_read_seed_compile_cp_entries(variants_dir, 'buggy'), [xnio_jar])
+
+            builder = PackedVariantDBBuilder(
+                output_dir=root,
+                codeql=None,
+                seed_env={
+                    'sides': {'buggy': {'javac_path': 'javac'}},
+                    'jar_index': {},
+                },
+                deadline=None,
+                seed_buggy_src=seed_src,
+                target_seed_files={'buggy': set()},
+            )
+
+            seen_cps: list[str] = []
+            seen_resolve_calls: list[tuple[list[str] | None, list[str] | None]] = []
+
+            def fake_compile(*, classpath, **kwargs):
+                seen_cps.append(classpath)
+                entries = classpath.split(os.pathsep) if classpath else []
+                if xnio_jar not in entries:
+                    return {
+                        'ok': False,
+                        'stderr': 'FileResourceManager.java:11: error: package org.xnio does not exist\n',
+                    }
+                if jboss_jar not in entries:
+                    return {
+                        'ok': False,
+                        'stderr': (
+                            'warning: unknown enum constant Level.ERROR\n'
+                            '  reason: class file for org.jboss.logging.Logger not found\n'
+                        ),
+                    }
+                return {'ok': True, 'stderr': ''}
+
+            def fake_resolve(*, extra_types=None, extra_packages=None, **kwargs):
+                seen_resolve_calls.append((extra_types, extra_packages))
+                if extra_types and 'org.jboss.logging.Logger' in extra_types:
+                    return jboss_jar, {}
+                return '', {}
+
+            units = [{
+                'strategy_id': 'P1',
+                'rel_path': 'org/demo/VarP1_Test.java',
+                'source_file': str(var_file),
+                'cp_entries': ['/fake/unit/base.jar'],
+            }]
+            with patch('autoql.variant_gen.packed_builder._compile_side', side_effect=fake_compile), \
+                 patch('autoql.variant_gen.packed_builder.resolve_classpath_for_sources', side_effect=fake_resolve):
+                ok, src_root, *_ = builder._try_compile_group(
+                    group_id='packed_buggy', base_side='buggy', units=units,
+                )
+
+            self.assertTrue(ok)
+            # Supporting file remained staged (no fallback to variant-only)
+            self.assertTrue((src_root / 'org' / 'demo' / 'FileResourceManager.java').is_file())
+            # Call 1: unit cp -> fails missing xnio; Call 2: inherits javac_buggy.args -> fails missing jboss;
+            # Call 3: parse_javac_missing_refs pulls jboss-logging -> succeeds!
+            self.assertEqual(len(seen_cps), 3)
+            self.assertIn(xnio_jar, seen_cps[1])
+            self.assertIn(jboss_jar, seen_cps[2])
+            self.assertEqual(seen_resolve_calls, [(['org.jboss.logging.Logger'], None)])
+
+    def test_discover_worktree_bytecode_skips_test_fixtures_dotfiles_and_corrupt_jars(self):
+        import zipfile
+        from autoql.variant_gen.seed_extractor import (
+            _assemble_side_classpath,
+            _discover_worktree_bytecode,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wt = Path(tmp)
+            test_res = wt / 'core' / 'src' / 'test' / 'resources'
+            test_res.mkdir(parents=True)
+            # Test fixture jars (both valid and corrupt/AppleDouble) must be skipped
+            (test_res / '._avro-ipc-1.5.0.jar').write_bytes(b'\x00\x05\x16\x07appledouble')
+            (test_res / 'textFileWithJarExtension.jar').write_text('not a zip', encoding='utf-8')
+            with zipfile.ZipFile(test_res / 'fixture.jar', 'w') as zf:
+                zf.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\n')
+
+            # Real lib dir with 10 valid jars + 1 corrupt AppleDouble jar -> must NOT collapse to `lib/*`!
+            lib_dir = wt / 'lib'
+            lib_dir.mkdir()
+            for idx in range(10):
+                with zipfile.ZipFile(lib_dir / f'good-{idx}.jar', 'w') as zf:
+                    zf.writestr(f'com/demo/C{idx}.class', b'\xca\xfe\xba\xbe')
+            (lib_dir / '._corrupt.jar').write_bytes(b'corrupt')
+            (lib_dir / 'bad.jar').write_text('not a zip', encoding='utf-8')
+
+            _, jars = _discover_worktree_bytecode(wt)
+            jar_names = [j.name for j in jars]
+            self.assertEqual(len(jars), 10)
+            self.assertTrue(all(n.startswith('good-') for n in jar_names))
+
+            cp_entries, _ = _assemble_side_classpath(
+                side='buggy',
+                worktree=wt,
+                external_types=[],
+                wildcard_packages=[],
+                jar_index={},
+                jdk_major=8,
+                preferred_tokens=set(),
+                extra_jar_dirs=[],
+                precomputed_worktree=([], jars, {}),
+                precomputed_extra={},
+                precomputed_repo_deps=({}, {}),
+            )
+            self.assertNotIn(f'{lib_dir}/*', cp_entries)
+            self.assertEqual(len(cp_entries), 10)
+
 
 if __name__ == '__main__':
     unittest.main()
